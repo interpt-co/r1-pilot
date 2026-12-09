@@ -39,6 +39,46 @@ if [ -d "$HOME/.gemini/config" ]; then
   "$BIN_DIR/r1-pilot" install-sidecar || true
 fi
 
+# Ensure cloudflared is available for zero-config 4G LTE SIM remote access (works through NAT & firewalls)
+if ! command -v cloudflared >/dev/null 2>&1 && [ ! -x "$BIN_DIR/cloudflared" ]; then
+  OS="$(uname -s)"
+  ARCH="$(uname -m)"
+  if [ "$OS" = "Linux" ]; then
+    CF_ARCH=""
+    case "$ARCH" in
+      x86_64|amd64) CF_ARCH="amd64" ;;
+      aarch64|arm64) CF_ARCH="arm64" ;;
+    esac
+    if [ -n "$CF_ARCH" ] && command -v curl >/dev/null 2>&1; then
+      echo "==> Installing cloudflared ($CF_ARCH) to $BIN_DIR/cloudflared for 4G LTE tunnel support..."
+      if curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" -o "$BIN_DIR/cloudflared"; then
+        chmod +x "$BIN_DIR/cloudflared"
+        echo "    Installed cloudflared to $BIN_DIR/cloudflared"
+      else
+        rm -f "$BIN_DIR/cloudflared"
+        echo "    Warning: could not auto-download cloudflared; install manually for 4G tunnel support."
+      fi
+    fi
+  elif [ "$OS" = "Darwin" ]; then
+    echo "    Tip: install cloudflared for 4G LTE tunnel support: brew install cloudflared"
+  fi
+fi
+
+# Helpful Linux firewall hint for fast local LAN fallback (Cloudflare Tunnel works even without this)
+if [ "$(uname -s)" = "Linux" ]; then
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi "Status: active"; then
+    echo ""
+    echo "Note: ufw firewall is active on this Linux host."
+    echo "  - For 4G LTE + remote access (works through any firewall): r1-pilot start --tunnel cloudflare"
+    echo "  - Optional local LAN fallback: sudo ufw allow 8765/tcp"
+  elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    echo ""
+    echo "Note: firewalld is active on this Linux host."
+    echo "  - For 4G LTE + remote access (works through any firewall): r1-pilot start --tunnel cloudflare"
+    echo "  - Optional local LAN fallback: sudo firewall-cmd --add-port=8765/tcp --permanent && sudo firewall-cmd --reload"
+  fi
+fi
+
 echo ""
 echo "Installed r1-pilot to: $BIN_DIR/r1-pilot"
 case ":$PATH:" in
@@ -52,6 +92,6 @@ esac
 
 echo ""
 echo "Quick start:"
-echo "  r1-pilot doctor                # Check Claude Code, Antigravity, voice & network"
-echo "  r1-pilot start                 # Start local bridge + print R1 pairing QR"
-echo "  r1-pilot start --tunnel cloudflare  # Start with instant 4G LTE SIM remote access"
+echo "  r1-pilot doctor                      # Check Claude Code, Antigravity, voice & network"
+echo "  r1-pilot start --tunnel cloudflare   # Recommended: starts bridge + 4G LTE HTTPS tunnel"
+echo "  r1-pilot app --tunnel cloudflare     # Launches native desktop window + 4G LTE tunnel"

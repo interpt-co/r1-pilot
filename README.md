@@ -103,18 +103,27 @@ cd r1-pilot
 ./install.sh
 ```
 
-This creates an isolated Python environment at `~/.local/share/r1-pilot/venv`, exposes `r1-pilot` on `~/.local/bin`, and installs:
-- **macOS:** `/Applications/R1 Pilot.app` (launch from Spotlight, Applications, or `r1-pilot app`)
-- **Linux:** `~/.local/share/applications/r1-pilot.desktop` (or run `r1-pilot app` / `r1-pilot start`)
+This creates an isolated Python environment at `~/.local/share/r1-pilot/venv`, exposes `r1-pilot` on `~/.local/bin`, auto-installs `cloudflared` on Linux (`amd64`/`arm64`) for zero-config 4G LTE tunneling, registers the Antigravity sidecar (when Antigravity is installed), and installs:
+- **macOS:** `/Applications/R1 Pilot.app` (launch from Spotlight, Applications, or `r1-pilot app --tunnel cloudflare`)
+- **Linux:** `~/.local/share/applications/r1-pilot.desktop` (or run `r1-pilot start --tunnel cloudflare` / `r1-pilot app --tunnel cloudflare`)
 
-Optional (recommended for 4G LTE SIM access without port forwarding):
-```bash
-# macOS
-brew install cloudflared
-# Linux: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/
-```
+#### 4G LTE Remote Access & Linux Firewall Notes
+- **macOS:** Install `cloudflared` once with `brew install cloudflared`.
+- **Linux:** `./install.sh` automatically installs `cloudflared` to `~/.local/bin/cloudflared`. Starting with `r1-pilot start --tunnel cloudflare` (or clicking **Enable 4G LTE Tunnel** in the desktop app) creates an outbound HTTPS tunnel that works from **4G LTE anywhere** and punches through NAT, Wi-Fi client isolation, and Linux firewalls automatically.
+- **Optional fast local LAN fallback on Linux:** If `ufw` or `firewalld` is active on Linux and you also want direct local Wi-Fi/LAN fallback without the tunnel:
+  ```bash
+  # Ubuntu / Debian (ufw)
+  sudo ufw allow 8765/tcp
 
-Launch **R1 Pilot** (from Applications or `r1-pilot app`), open **API Key Vault**, paste at least one STT key (**Gemini**, **Groq**, or **OpenAI**), and click **Enable 4G LTE Tunnel** in the top bar if you want remote SIM access.
+  # Fedora / RHEL (firewalld)
+  sudo firewall-cmd --add-port=8765/tcp --permanent && sudo firewall-cmd --reload
+  ```
+- **Updating an existing install (Mac or Linux):**
+  ```bash
+  cd r1-pilot && git pull && ./install.sh
+  ```
+
+Launch **R1 Pilot** (`r1-pilot app --tunnel cloudflare` or `r1-pilot start --tunnel cloudflare`), open **API Key Vault** (`http://127.0.0.1:8765/setup`), and paste at least one cloud STT key (**Groq**, **OpenAI**, or **Gemini** — Groq `whisper-large-v3-turbo`, OpenAI `gpt-4o-mini-transcribe`, and Gemini Flash-Lite zero-thinking all transcribe in under 1 second).
 
 ---
 
@@ -147,17 +156,35 @@ You're live! Turn the scroll wheel to browse your agents, tap a card to open the
 
 ---
 
-## Multi-Machine Setup (Control Mac + Linux Together)
+## Multi-Machine Setup (Control Mac + Linux Over 4G LTE & Wi-Fi)
 
-Want to see and control Claude Code & Antigravity sessions running on a second machine (e.g., your Linux workstation) from the same Rabbit R1?
+Your Rabbit R1 organizes conversations in a clean **Machine → Agent Type (`ANTIGRAVITY` / `CLAUDE CODE` / `CLI`) → Sessions** hierarchy and supports **pairing directly to multiple machines** (so your R1 reaches your Linux workstation over 4G LTE even if your Mac is asleep):
 
-1. Install and start R1 Pilot on your Linux machine:
+1. On **each** computer (Mac, Linux workstation, cloud VM), install and start the bridge with the 4G LTE tunnel enabled:
    ```bash
+   git clone https://github.com/interpt-co/r1-pilot.git
+   cd r1-pilot
    ./install.sh
-   r1-pilot start --tunnel cloudflare   # or expose over Tailscale / LAN
+   r1-pilot start --tunnel cloudflare
    ```
-2. On your primary Mac/desktop **R1 Pilot** window → **Remote Machines**, add your Linux machine's label (e.g. `Linux`), URL, and auth token (from `~/.config/r1-pilot/config.yaml` on Linux).
-3. All your Linux sessions immediately appear on your R1 tagged `[LINUX]` alongside your local sessions — including live transcripts, PTT prompts, and proxied images.
+2. Open `http://127.0.0.1:8765/setup` on that machine → **Pair Rabbit R1** → **Generate 60-Second Pairing QR**.
+3. On your Rabbit R1, tap **`⚙ CFG`** (top bar) → **`+ PAIR QR`** and scan the code. Each machine is added alongside your existing ones (encrypted in AndroidKeyStore) and appears immediately in **`CONNECTED MACHINES`** with automatic 4G HTTPS ↔ LAN failover.
+
+*(Optional: you can also federate a second host through **Remote Machines** in the desktop app if you prefer a single-hub setup.)*
+
+---
+
+## Live R1 Webcam Mode (Real-Time Agent Vision)
+
+Turn your Rabbit R1's rotating camera eye into a live on-demand webcam so your AI agents can visually debug hardware, screens, or physical setups in real time over Wi-Fi or 4G LTE:
+
+1. Tap **`◉ CAMERA`** (bottom right on the R1) and switch to **`● WEBCAM`**.
+2. R1 Pilot automatically notifies your active conversation that Webcam Mode is live and streams upright `640×480` frames (with **`FLIP EYE`** `0°`/`180°` support).
+3. Whenever an agent wants a fresh frame, it runs:
+   ```bash
+   r1-pilot webcam snap      # Triggers instant capture on R1 and prints path
+   ```
+   and inspects `~/.config/r1-pilot/webcam/latest.jpg`. Closing Camera immediately stops streaming and stows the eye privately to `90°`.
 
 ---
 

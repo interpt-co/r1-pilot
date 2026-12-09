@@ -89,11 +89,18 @@ class CloudflareTunnel:
 
 async def start_cloudflare_quick_tunnel(port: int, timeout: float = 20.0) -> CloudflareTunnel:
     """Start an ephemeral HTTPS Cloudflare Tunnel for zero-config 4G LTE SIM access."""
+    import os
+    from pathlib import Path
+
     binary = shutil.which("cloudflared")
     if not binary:
+        local_cf = Path.home() / ".local" / "bin" / "cloudflared"
+        if local_cf.exists() and os.access(local_cf, os.X_OK):
+            binary = str(local_cf)
+    if not binary:
         raise RuntimeError(
-            "cloudflared not installed. Install with `brew install cloudflared` (macOS) "
-            "or see https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
+            "cloudflared not installed. Run `./install.sh` (auto-installs on Linux) or "
+            "`brew install cloudflared` (macOS)."
         )
 
     proc = await asyncio.create_subprocess_exec(
