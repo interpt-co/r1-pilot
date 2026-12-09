@@ -15,8 +15,15 @@ class AgentListAdapter(
 ) : RecyclerView.Adapter<AgentListAdapter.Holder>() {
 
     private var items: List<AgentSummary> = emptyList()
+    private var fontScale: Float = 1.0f
     var focusedIndex: Int = 0
         private set
+
+    fun setFontScale(scale: Float) {
+        if (fontScale == scale) return
+        fontScale = scale
+        notifyDataSetChanged()
+    }
 
     fun submit(newItems: List<AgentSummary>, preserveFocus: Boolean = true) {
         items = newItems
@@ -49,7 +56,7 @@ class AgentListAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
         val focused = position == focusedIndex
-        holder.bind(item, focused)
+        holder.bind(item, focused, fontScale)
         holder.itemView.setOnClickListener {
             val prev = focusedIndex
             focusedIndex = position
@@ -68,8 +75,13 @@ class AgentListAdapter(
         private val sub: TextView = view.findViewById(R.id.txtAgentSub)
         private val preview: TextView = view.findViewById(R.id.txtAgentPreview)
 
-        fun bind(item: AgentSummary, focused: Boolean) {
+        fun bind(item: AgentSummary, focused: Boolean, fontScale: Float) {
             root.setBackgroundResource(if (focused) R.drawable.bg_card_focused else R.drawable.bg_card)
+            providerTag.textSize = 8.5f * fontScale
+            name.textSize = 11.5f * fontScale
+            badge.textSize = 8.5f * fontScale
+            sub.textSize = 9.0f * fontScale
+            preview.textSize = 10.0f * fontScale
             val (tagText, tagColor) = when (item.provider) {
                 "claude_code" -> "CLAUDE" to 0xFFE07A5F.toInt()
                 "antigravity" -> "ANTIGRAVITY" to 0xFF38BDF8.toInt()

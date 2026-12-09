@@ -563,6 +563,38 @@
                             android:progress="3"
                             android:progressTint="@color/r1_orange"
                             android:thumbTint="@color/r1_orange" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:orientation="horizontal">
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="FONT SIZE"
+                                android:textColor="@color/r1_text_secondary"
+                                android:textSize="9.5sp"
+                                android:textStyle="bold" />
+                            <TextView
+                                android:id="@+id/txtFontSizeVal"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="100%"
+                                android:textColor="@color/r1_orange"
+                                android:textSize="9.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <SeekBar
+                            android:id="@+id/seekFontSize"
+                            android:layout_width="match_parent"
+                            android:layout_height="28dp"
+                            android:max="15"
+                            android:progress="5"
+                            android:progressTint="@color/r1_orange"
+                            android:thumbTint="@color/r1_orange" />
                     </LinearLayout>
 
                     <TextView

@@ -108,6 +108,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var seekVolume: SeekBar
     private lateinit var txtTimeoutVal: TextView
     private lateinit var seekTimeout: SeekBar
+    private lateinit var txtFontSizeVal: TextView
+    private lateinit var seekFontSize: SeekBar
     private lateinit var btnCalibratePtt: TextView
     private lateinit var cameraTexture: TextureView
     private lateinit var txtCameraBanner: TextView
@@ -232,6 +234,8 @@ class MainActivity : AppCompatActivity() {
         seekVolume = findViewById(R.id.seekVolume)
         txtTimeoutVal = findViewById(R.id.txtTimeoutVal)
         seekTimeout = findViewById(R.id.seekTimeout)
+        txtFontSizeVal = findViewById(R.id.txtFontSizeVal)
+        seekFontSize = findViewById(R.id.seekFontSize)
         btnCalibratePtt = findViewById(R.id.btnCalibratePtt)
         cameraTexture = findViewById(R.id.cameraTexture)
         txtCameraBanner = findViewById(R.id.txtCameraBanner)
@@ -669,11 +673,33 @@ class MainActivity : AppCompatActivity() {
             override fun onStartTrackingTouch(sb: SeekBar?) = Unit
             override fun onStopTrackingTouch(sb: SeekBar?) = Unit
         })
+
+        seekFontSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val pct = (75 + progress * 5).coerceIn(75, 150)
+                txtFontSizeVal.text = "$pct%"
+                if (fromUser) {
+                    store.fontSizePercent = pct
+                    applyFontScale(pct)
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+            override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+        })
     }
 
     private fun applyDisplayPreferences() {
         applyWindowBrightness(store.brightnessPercent)
         applyScreenTimeout(store.screenTimeoutIndex)
+        applyFontScale(store.fontSizePercent)
+    }
+
+    private fun applyFontScale(pct: Int) {
+        val scale = (pct / 100f).coerceIn(0.75f, 1.50f)
+        agentAdapter.setFontScale(scale)
+        transcriptAdapter.setFontScale(scale)
+        txtCmdOutputBody.textSize = 9.5f * scale
+        txtRunningCommand.textSize = 10.0f * scale
     }
 
     private fun applyWindowBrightness(pct: Int) {
@@ -727,6 +753,10 @@ class MainActivity : AppCompatActivity() {
         val tIdx = store.screenTimeoutIndex
         txtTimeoutVal.text = TIMEOUT_LABELS[tIdx]
         seekTimeout.progress = tIdx
+
+        val fPct = store.fontSizePercent
+        txtFontSizeVal.text = "$fPct%"
+        seekFontSize.progress = ((fPct - 75) / 5).coerceIn(0, 15)
 
         val ptt = store.customPttKeyCode
         btnCalibratePtt.text = if (ptt > 0) "BIND PTT KEY: #$ptt" else "BIND PTT KEY: AUTO"

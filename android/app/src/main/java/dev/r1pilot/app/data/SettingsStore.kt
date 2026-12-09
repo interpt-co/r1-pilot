@@ -100,5 +100,10 @@ class SettingsStore(context: Context) {
         get() = prefs.getInt("screen_timeout_idx", 3).coerceIn(0, 8)
         set(value) = prefs.edit().putInt("screen_timeout_idx", value.coerceIn(0, 8)).apply()
 
+    /** UI font scale percentage (75..150, default 100%). */
+    var fontSizePercent: Int
+        get() = prefs.getInt("font_size_pct", 100).coerceIn(75, 150)
+        set(value) = prefs.edit().putInt("font_size_pct", value.coerceIn(75, 150)).apply()
+
     fun isPaired(): Boolean = primaryUrl.isNotBlank() && authToken.isNotBlank()
 }

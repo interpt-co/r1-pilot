@@ -30,6 +30,13 @@ class TranscriptAdapter(
 
     private var messages: List<AgentMessage> = emptyList()
     private var lastSignature: String = ""
+    private var fontScale: Float = 1.0f
+
+    fun setFontScale(scale: Float) {
+        if (fontScale == scale) return
+        fontScale = scale
+        notifyDataSetChanged()
+    }
 
     // Small 6 MB bitmap cache tailored for MT6765 RAM
     private val bitmapCache = object : LruCache<String, Bitmap>(6 * 1024) {
@@ -53,7 +60,7 @@ class TranscriptAdapter(
     override fun getItemCount(): Int = messages.size
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        holder.bind(messages[position], bridge, scope, bitmapCache, onMediaTap, onCommandTap)
+        holder.bind(messages[position], bridge, scope, bitmapCache, onMediaTap, onCommandTap, fontScale)
     }
 
     class Holder(view: View) : RecyclerView.ViewHolder(view) {
@@ -71,6 +78,7 @@ class TranscriptAdapter(
             bitmapCache: LruCache<String, Bitmap>,
             onMediaTap: (MediaAttachment) -> Unit,
             onCommandTap: (title: String, detail: String, output: String) -> Unit,
+            fontScale: Float,
         ) {
             val ctx = itemView.context
             val isUser = msg.role == "user"
@@ -94,7 +102,7 @@ class TranscriptAdapter(
                 body.visibility = View.VISIBLE
                 body.maxLines = 1
                 body.ellipsize = TextUtils.TruncateAt.END
-                body.textSize = 10.5f
+                body.textSize = 10.0f * fontScale
                 body.setTextColor(
                     ContextCompat.getColor(
                         ctx,
@@ -112,9 +120,10 @@ class TranscriptAdapter(
             container.isClickable = false
             container.setPadding(16, 12, 16, 12)
             role.visibility = View.VISIBLE
+            role.textSize = 9.0f * fontScale
             body.maxLines = Int.MAX_VALUE
             body.ellipsize = null
-            body.textSize = 11.5f
+            body.textSize = 11.5f * fontScale
             body.setTextColor(ContextCompat.getColor(ctx, R.color.r1_text_primary))
 
             container.setBackgroundResource(
