@@ -128,6 +128,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var imgLightbox: ImageView
     private lateinit var videoLightbox: VideoView
     private lateinit var txtLightboxTitle: TextView
+    private lateinit var viewCommandOutput: View
+    private lateinit var scrollCmdOutput: ScrollView
+    private lateinit var txtCmdOutputTitle: TextView
+    private lateinit var txtCmdOutputMeta: TextView
+    private lateinit var txtCmdOutputBody: TextView
 
     private var screenMode = ScreenMode.AGENTS
     private var cameraPurpose = CameraPurpose.QR_PAIR
@@ -247,6 +252,11 @@ class MainActivity : AppCompatActivity() {
         imgLightbox = findViewById(R.id.imgLightbox)
         videoLightbox = findViewById(R.id.videoLightbox)
         txtLightboxTitle = findViewById(R.id.txtLightboxTitle)
+        viewCommandOutput = findViewById(R.id.viewCommandOutput)
+        scrollCmdOutput = findViewById(R.id.scrollCmdOutput)
+        txtCmdOutputTitle = findViewById(R.id.txtCmdOutputTitle)
+        txtCmdOutputMeta = findViewById(R.id.txtCmdOutputMeta)
+        txtCmdOutputBody = findViewById(R.id.txtCmdOutputBody)
     }
 
     private fun setupLists() {
@@ -255,7 +265,12 @@ class MainActivity : AppCompatActivity() {
         recyclerAgents.itemAnimator = null // Zero animation overhead on Cortex-A53
         recyclerAgents.adapter = agentAdapter
 
-        transcriptAdapter = TranscriptAdapter(bridge, scope) { att -> openMediaAttachment(att) }
+        transcriptAdapter = TranscriptAdapter(
+            bridge = bridge,
+            scope = scope,
+            onMediaTap = { att -> openMediaAttachment(att) },
+            onCommandTap = { title, detail, output -> openCommandOutput(title, detail, output) },
+        )
         recyclerMessages.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         recyclerMessages.itemAnimator = null
         recyclerMessages.adapter = transcriptAdapter
@@ -287,8 +302,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnBack).setOnClickListener {
             activeAgent = null
             activityExpanded = false
+            viewCommandOutput.visibility = View.GONE
             mainHandler.removeCallbacks(runningPollRunnable)
             showScreen(ScreenMode.AGENTS)
+        }
+        findViewById<View>(R.id.btnCloseCmdOutput).setOnClickListener {
+            viewCommandOutput.visibility = View.GONE
         }
         findViewById<View>(R.id.barActivityToggle).setOnClickListener {
             activityExpanded = !activityExpanded
@@ -524,6 +543,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleWheelScroll(delta: Int) {
+        if (viewCommandOutput.visibility == View.VISIBLE) {
+            scrollCmdOutput.smoothScrollBy(0, delta * 155)
+            return
+        }
         when (screenMode) {
             ScreenMode.AGENTS -> {
                 val step = if (delta > 0) 1 else -1
@@ -773,19 +796,34 @@ class MainActivity : AppCompatActivity() {
         for (t in tools.asReversed()) {
             val row = TextView(this).apply {
                 val mark = if (t.running) "▶" else "✓"
-                text = if (t.detail.isNotBlank()) "$mark ${t.title}: ${t.detail}" else "$mark ${t.title}"
-                textSize = 9f
-                maxLines = 2
+                val hasOut = t.output.isNotBlank()
+                val suffix = if (hasOut) "  ›" else ""
+                text = if (t.detail.isNotBlank()) "$mark ${t.title}: ${t.detail}$suffix" else "$mark ${t.title}$suffix"
+                textSize = 9.5f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(
                     ContextCompat.getColor(
                         this@MainActivity,
                         if (t.running) R.color.r1_orange else R.color.r1_text_secondary
                     )
                 )
-                setPadding(4, 4, 4, 4)
+                setPadding(6, 6, 6, 6)
+                if (hasOut) {
+                    setOnClickListener { openCommandOutput(t.title, t.detail, t.output) }
+                }
             }
             activityDrawerList.addView(row)
         }
+    }
+
+    private fun openCommandOutput(title: String, detail: String, output: String) {
+        txtCmdOutputTitle.text = title
+        txtCmdOutputMeta.text = detail
+        txtCmdOutputMeta.visibility = if (detail.isNotBlank()) View.VISIBLE else View.GONE
+        txtCmdOutputBody.text = output.ifBlank { "(no output captured)" }
+        viewCommandOutput.visibility = View.VISIBLE
+        scrollCmdOutput.post { scrollCmdOutput.scrollTo(0, 0) }
     }
 
     private fun bindApprovalCard(agent: AgentSummary) {

@@ -39,6 +39,11 @@ _SYS_MSG_RE = re.compile(
     r"\[Message\][^\n]*?content=(.+?)(?:\n</SYSTEM_MESSAGE>|\Z)",
     re.DOTALL,
 )
+_TASK_SENDER_RE = re.compile(r"sender=[^\s/]+/(task-\d+)")
+_TASK_EXIT_RE = re.compile(r"Command exited with code (-?\d+)")
+_TASK_DUR_RE = re.compile(r"Duration:\s*([^\n]+)")
+_TASK_OUT_RE = re.compile(r"Command output:\n(.*?)(?:\nLog: file://|\Z)", re.DOTALL)
+_MAX_CMD_OUTPUT_CHARS = 12_000
 
 
 def _unquote_arg(val: Any) -> str:
@@ -160,6 +165,9 @@ class AntigravityAdapter(AgentAdapter):
         all_tools: list[ToolActivity] = []
         latest_focus: str | None = None
         last_idx = len(raw_entries) - 1
+        # Track recent run_command titles by step_index so background task completions inherit clean names
+        cmd_titles_by_step: dict[int, str] = {}
+        last_run_cmd_tool: ToolActivity | None = None
 
         for idx, obj in enumerate(raw_entries):
             ev_type = str(obj.get("type") or "").upper()
@@ -167,14 +175,16 @@ class AntigravityAdapter(AgentAdapter):
             status = str(obj.get("status") or "DONE").upper()
             ts = str(obj.get("created_at") or obj.get("timestamp") or "")
             raw_content = obj.get("content") if isinstance(obj.get("content"), str) else ""
+            step_idx = obj.get("step_index")
 
             # 1. Explicit user messages (strip <USER_REQUEST> / <ADDITIONAL_METADATA> cleanly!)
             if ev_type == "USER_INPUT" and source == "USER_EXPLICIT":
+                last_run_cmd_tool = None
                 clean_text, media = clean_display_text_and_extract_media(raw_content, is_user=True)
                 if clean_text or media:
                     messages.append(
                         AgentMessage(
-                            id=f"{conv_id}-{obj.get('step_index', idx)}",
+                            id=f"{conv_id}-{step_idx or idx}",
                             role=MessageRole.USER,
                             text=clean_text or "[Photo attached]",
                             timestamp=ts,
@@ -184,28 +194,84 @@ class AntigravityAdapter(AgentAdapter):
                     )
                 continue
 
-            # 1b. Fallback: render non-sidecar `agentapi send-message` self-messages as user turns on R1
-            if ev_type == "SYSTEM_MESSAGE" and f"sender={conv_id}" in raw_content:
-                m_sys = _SYS_MSG_RE.search(raw_content)
-                if m_sys:
-                    clean_text, media = clean_display_text_and_extract_media(
-                        m_sys.group(1).strip(), is_user=True
-                    )
-                    if clean_text or media:
+            # 1b. Background task completion notifications (`sender=<conv_id>/task-NNN`):
+            #     NEVER dump raw terminal output as a chat bubble — fold into a single clickable line!
+            if ev_type == "SYSTEM_MESSAGE":
+                last_run_cmd_tool = None
+                m_task = _TASK_SENDER_RE.search(raw_content)
+                if m_task or 'Task id "' in raw_content:
+                    task_tag = m_task.group(1) if m_task else "task"
+                    # Match nearest preceding run_command step_index (typically task-NNN matches step NNN or NNN-1)
+                    title = "Command output"
+                    if m_task:
+                        t_num = int(task_tag.split("-")[1])
+                        for probe in (t_num, t_num - 1, t_num - 2, t_num + 1):
+                            if probe in cmd_titles_by_step:
+                                title = cmd_titles_by_step[probe]
+                                break
+                    m_exit = _TASK_EXIT_RE.search(raw_content)
+                    m_dur = _TASK_DUR_RE.search(raw_content)
+                    m_out = _TASK_OUT_RE.search(raw_content)
+                    exit_code = m_exit.group(1) if m_exit else None
+                    dur = m_dur.group(1).strip() if m_dur else ""
+                    if "was canceled" in raw_content:
+                        meta = "canceled"
+                    else:
+                        parts = []
+                        if exit_code is not None:
+                            parts.append("OK" if exit_code == "0" else f"exit {exit_code}")
+                        if dur:
+                            parts.append(dur)
+                        meta = " · ".join(parts) or "done"
+
+                    full_out = (m_out.group(1).strip() if m_out else raw_content.strip())
+                    if len(full_out) > _MAX_CMD_OUTPUT_CHARS:
+                        full_out = "…(truncated)\n" + full_out[-_MAX_CMD_OUTPUT_CHARS:]
+
+                    # Skip noisy canceled background daemon logs from inline chat; keep real completed commands
+                    if "was canceled" not in raw_content:
+                        cmd_tool = ToolActivity(
+                            name="run_command",
+                            title=title,
+                            detail=meta,
+                            running=False,
+                            output=full_out,
+                        )
+                        all_tools.append(cmd_tool)
                         messages.append(
                             AgentMessage(
-                                id=f"{conv_id}-{obj.get('step_index', idx)}",
-                                role=MessageRole.USER,
-                                text=clean_text or "[Photo attached]",
+                                id=f"{conv_id}-{step_idx or idx}-cmd",
+                                role=MessageRole.TOOL,
+                                text=f"{title} · {meta}",
                                 timestamp=ts,
-                                has_image=any(m.kind == "image" for m in media),
-                                media=media,
+                                tools=[cmd_tool],
                             )
                         )
+                    continue
+
+                # True fallback: non-sidecar `agentapi send-message` self-messages (exact sender=<conv_id> + space)
+                if f"sender={conv_id} " in raw_content:
+                    m_sys = _SYS_MSG_RE.search(raw_content)
+                    if m_sys:
+                        clean_text, media = clean_display_text_and_extract_media(
+                            m_sys.group(1).strip(), is_user=True
+                        )
+                        if clean_text or media:
+                            messages.append(
+                                AgentMessage(
+                                    id=f"{conv_id}-{step_idx or idx}",
+                                    role=MessageRole.USER,
+                                    text=clean_text or "[Photo attached]",
+                                    timestamp=ts,
+                                    has_image=any(m.kind == "image" for m in media),
+                                    media=media,
+                                )
+                            )
                 continue
 
             # 2. Planner responses: keep chat feed clean (prose + media), put tool calls in top activity drawer
             if ev_type == "PLANNER_RESPONSE":
+                last_run_cmd_tool = None
                 clean_text, media = clean_display_text_and_extract_media(raw_content, is_user=False)
                 seen_media_ids = {m.id for m in media}
                 step_running = status != "DONE"
@@ -233,21 +299,25 @@ class AntigravityAdapter(AgentAdapter):
                             media.append(att)
 
                     is_tool_running = step_running or (idx == last_idx and tname == "run_command" and status != "DONE")
-                    all_tools.append(
-                        ToolActivity(
-                            name=tname,
-                            title=title,
-                            detail=detail,
-                            running=is_tool_running,
-                        )
+                    t_act = ToolActivity(
+                        name=tname,
+                        title=title,
+                        detail=detail,
+                        running=is_tool_running,
                     )
+                    all_tools.append(t_act)
+                    if tname == "run_command":
+                        last_run_cmd_tool = t_act
+                        if isinstance(step_idx, int):
+                            cmd_titles_by_step[step_idx] = title
+                            cmd_titles_by_step[step_idx + 1] = title
                     if is_tool_running:
                         latest_focus = title
 
                 if clean_text or media:
                     messages.append(
                         AgentMessage(
-                            id=f"{conv_id}-{obj.get('step_index', idx)}",
+                            id=f"{conv_id}-{step_idx or idx}",
                             role=MessageRole.ASSISTANT,
                             text=clean_text,
                             timestamp=ts,
@@ -258,11 +328,18 @@ class AntigravityAdapter(AgentAdapter):
                     )
                 continue
 
-            # 3. Track currently running GENERIC command in the top activity bar (not polluting chat!)
-            if ev_type == "GENERIC" and status not in ("DONE", "COMPLETED", "ERROR"):
-                snippet = raw_content.strip().splitlines()[-1][:80] if raw_content.strip() else "Running command..."
-                latest_focus = snippet
-                all_tools.append(ToolActivity(name="running", title="Running", detail=snippet, running=True))
+            # 3. Capture GENERIC command output into the preceding run_command tool (never dump raw logs in chat!)
+            if ev_type == "GENERIC":
+                if last_run_cmd_tool is not None and raw_content.strip():
+                    out_txt = raw_content.strip()
+                    if len(out_txt) > _MAX_CMD_OUTPUT_CHARS:
+                        out_txt = "…(truncated)\n" + out_txt[-_MAX_CMD_OUTPUT_CHARS:]
+                    last_run_cmd_tool.output = out_txt
+                    last_run_cmd_tool = None
+                if status not in ("DONE", "COMPLETED", "ERROR"):
+                    snippet = raw_content.strip().splitlines()[-1][:80] if raw_content.strip() else "Running command..."
+                    latest_focus = snippet
+                    all_tools.append(ToolActivity(name="running", title="Running", detail=snippet, running=True))
 
         return messages, all_tools[-20:], latest_focus
 

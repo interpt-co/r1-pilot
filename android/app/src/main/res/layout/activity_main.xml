@@ -914,6 +914,87 @@
                 </LinearLayout>
             </FrameLayout>
 
+            <!-- 7. FULL-SCREEN SCROLLABLE COMMAND OUTPUT VIEWER -->
+            <LinearLayout
+                android:id="@+id/viewCommandOutput"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#080A0F"
+                android:clickable="true"
+                android:focusable="true"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:background="#101218"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="8dp">
+
+                    <TextView
+                        android:id="@+id/btnCloseCmdOutput"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:background="@drawable/bg_pill_dark"
+                        android:gravity="center"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="‹ BACK"
+                        android:textColor="@color/r1_orange"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtCmdOutputTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Command Output"
+                        android:textColor="@color/r1_text_primary"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtCmdOutputMeta"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:textColor="@color/r1_status_idle"
+                        android:textSize="9.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/r1_border" />
+
+                <ScrollView
+                    android:id="@+id/scrollCmdOutput"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:clipToPadding="false"
+                    android:padding="10dp"
+                    android:scrollbars="vertical">
+
+                    <TextView
+                        android:id="@+id/txtCmdOutputBody"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:lineSpacingExtra="2dp"
+                        android:textColor="#D6DCE8"
+                        android:textSize="9.5sp" />
+                </ScrollView>
+            </LinearLayout>
+
         </FrameLayout>
 
         <View

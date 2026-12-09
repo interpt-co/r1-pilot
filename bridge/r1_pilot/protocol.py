@@ -49,6 +49,7 @@ class ToolActivity(BaseModel):
     title: str
     detail: str = ""
     running: bool = False
+    output: str = ""
 
 
 class AgentMessage(BaseModel):

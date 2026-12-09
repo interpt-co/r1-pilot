@@ -2,6 +2,7 @@ package dev.r1pilot.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.text.TextUtils
 import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.View
@@ -24,6 +25,7 @@ class TranscriptAdapter(
     private val bridge: BridgeClient,
     private val scope: CoroutineScope,
     private val onMediaTap: (MediaAttachment) -> Unit,
+    private val onCommandTap: (title: String, detail: String, output: String) -> Unit,
 ) : RecyclerView.Adapter<TranscriptAdapter.Holder>() {
 
     private var messages: List<AgentMessage> = emptyList()
@@ -51,7 +53,7 @@ class TranscriptAdapter(
     override fun getItemCount(): Int = messages.size
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        holder.bind(messages[position], bridge, scope, bitmapCache, onMediaTap)
+        holder.bind(messages[position], bridge, scope, bitmapCache, onMediaTap, onCommandTap)
     }
 
     class Holder(view: View) : RecyclerView.ViewHolder(view) {
@@ -68,10 +70,52 @@ class TranscriptAdapter(
             scope: CoroutineScope,
             bitmapCache: LruCache<String, Bitmap>,
             onMediaTap: (MediaAttachment) -> Unit,
+            onCommandTap: (title: String, detail: String, output: String) -> Unit,
         ) {
             val ctx = itemView.context
             val isUser = msg.role == "user"
             val isToolOnly = msg.role == "tool"
+
+            // Compact 1-line clickable row for command/task outputs (like Antigravity's collapsed step row)
+            if (isToolOnly) {
+                val primaryTool = msg.tools.firstOrNull()
+                val title = primaryTool?.title ?: msg.text.ifBlank { "Command output" }
+                val detail = primaryTool?.detail.orEmpty()
+                val fullOutput = primaryTool?.output?.ifBlank { msg.text } ?: msg.text
+                val mark = if (primaryTool?.running == true || msg.isRunning) "▶" else "✓"
+
+                container.setBackgroundResource(R.drawable.bg_card)
+                container.setPadding(12, 8, 12, 8)
+                role.visibility = View.GONE
+                runningBadge.visibility = View.GONE
+                toolsContainer.visibility = View.GONE
+                mediaContainer.visibility = View.GONE
+
+                body.visibility = View.VISIBLE
+                body.maxLines = 1
+                body.ellipsize = TextUtils.TruncateAt.END
+                body.textSize = 10.5f
+                body.setTextColor(
+                    ContextCompat.getColor(
+                        ctx,
+                        if (primaryTool?.running == true) R.color.r1_orange else R.color.r1_text_secondary
+                    )
+                )
+                val suffix = if (detail.isNotBlank()) " · $detail" else ""
+                body.text = "$mark $title$suffix  ›"
+                container.setOnClickListener { onCommandTap(title, detail, fullOutput) }
+                return
+            }
+
+            // Reset normal chat bubble state (ViewHolder recycling safety)
+            container.setOnClickListener(null)
+            container.isClickable = false
+            container.setPadding(16, 12, 16, 12)
+            role.visibility = View.VISIBLE
+            body.maxLines = Int.MAX_VALUE
+            body.ellipsize = null
+            body.textSize = 11.5f
+            body.setTextColor(ContextCompat.getColor(ctx, R.color.r1_text_primary))
 
             container.setBackgroundResource(
                 when {

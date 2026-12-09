@@ -24,6 +24,7 @@ data class ToolActivity(
     val title: String,
     val detail: String,
     val running: Boolean,
+    val output: String = "",
 )
 
 data class AgentSummary(
@@ -105,6 +106,7 @@ object ProtocolParser {
                             title = t.optString("title", t.optString("name")),
                             detail = t.optString("detail", ""),
                             running = t.optBoolean("running", false),
+                            output = t.optString("output", ""),
                         )
                     )
                 }
@@ -159,6 +161,7 @@ object ProtocolParser {
                             title = t.optString("title", t.optString("name")),
                             detail = t.optString("detail", ""),
                             running = t.optBoolean("running", false),
+                            output = t.optString("output", ""),
                         )
                     )
                 }
