@@ -115,6 +115,12 @@ class AddPeerBridgeBody(BaseModel):
     token: str
 
 
+class WebcamModeBody(BaseModel):
+    active: bool
+    agent_id: str | None = None
+    notify_agent: bool = True
+
+
 def _render_qr_svg(data_str: str) -> str:
     img = qrcode.make(data_str, image_factory=qrcode.image.svg.SvgPathImage, box_size=10, border=2)
     buf = io.BytesIO()
@@ -441,6 +447,15 @@ def create_app(
                 image_path = registry._upload_dir / f"r1-cam-{uuid.uuid4().hex[:10]}{ext}"
                 image_path.write_bytes(raw_img)
 
+        # Snapshot current assistant message count before sending so async TTS can detect the new reply
+        prev_assistant_count = 0
+        if speak_reply and agent_id.startswith("ag:"):
+            try:
+                prev_msgs = await registry.get_messages(agent_id, limit=50)
+                prev_assistant_count = sum(1 for m in prev_msgs if m.role.value == "assistant" and m.text)
+            except Exception:
+                prev_assistant_count = 0
+
         try:
             reply = await registry.send_prompt(agent_id, transcript, image_path=image_path)
         except KeyError as exc:
@@ -449,17 +464,43 @@ def create_app(
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
         audio_url: str | None = None
-        if speak_reply:
+        if speak_reply and reply:
             tts = await voice.synthesize(reply)
             if tts:
                 audio_id = audio_cache.put(*tts)
                 audio_url = f"/api/audio/{audio_id}"
+        elif speak_reply and not reply and agent_id.startswith("ag:"):
+            # Non-blocking instant return! Synthesize & push TTS over WebSocket when Antigravity finishes.
+            async def _watch_and_speak() -> None:
+                for _ in range(45):
+                    await asyncio.sleep(1.5)
+                    try:
+                        msgs = await registry.get_messages(agent_id, limit=50)
+                        asst = [m for m in msgs if m.role.value == "assistant" and m.text and not m.is_running]
+                        if len(asst) > prev_assistant_count:
+                            tts_res = await voice.synthesize(asst[-1].text)
+                            if tts_res:
+                                aid = audio_cache.put(*tts_res)
+                                registry.broadcast(
+                                    BridgeEvent(
+                                        type="tts_ready",
+                                        payload={
+                                            "agent_id": agent_id,
+                                            "audio_url": f"/api/audio/{aid}",
+                                        },
+                                    )
+                                )
+                            return
+                    except Exception:
+                        return
+
+            asyncio.create_task(_watch_and_speak())
 
         return PromptResponse(
             agent_id=registry.resolved_agent_id(agent_id),
             user_text=transcript,
             reply_text=reply,
-            status=AgentStatus.IDLE,
+            status=AgentStatus.RUNNING if not reply else AgentStatus.IDLE,
             audio_url=audio_url,
         )
 
@@ -585,6 +626,28 @@ def create_app(
         if host in ("127.0.0.1", "::1", "localhost") and not forwarded:
             return
         verify_auth(authorization=authorization, token=token)
+
+    @app.post("/api/webcam/mode")
+    async def set_webcam_mode(
+        body: WebcamModeBody,
+        _: None = Depends(verify_auth),
+    ) -> dict[str, Any]:
+        """Toggle R1 live webcam mode and optionally notify the active agent so it can pull frames on demand."""
+        st = webcam.set_stream_active(body.active, agent_id=body.agent_id)
+        notified = False
+        if body.active and body.notify_agent and body.agent_id:
+            notice = (
+                "[R1 Webcam Mode ACTIVE] My Rabbit R1 camera is now streaming live. "
+                "Whenever you want to inspect what I'm pointing at, run `r1-pilot webcam snap` "
+                "and inspect `~/.config/r1-pilot/webcam/latest.jpg`."
+            )
+            try:
+                await registry.send_prompt(body.agent_id, notice)
+                notified = True
+            except Exception as exc:
+                logger.warning("Failed to notify agent %s about webcam mode: %s", body.agent_id, exc)
+        st["notified_agent"] = notified
+        return st
 
     @app.post("/api/webcam/frame")
     async def upload_webcam_frame(

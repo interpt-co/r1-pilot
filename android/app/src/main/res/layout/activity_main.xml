@@ -11,14 +11,14 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- TOP HARDWARE STATUS STRIP (32dp) -->
+        <!-- TOP HARDWARE STATUS STRIP (34dp): Status + Config button right next to WIFI·SYNC + Battery -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="32dp"
+            android:layout_height="34dp"
             android:background="#0D0F15"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="10dp"
+            android:paddingStart="8dp"
             android:paddingEnd="10dp">
 
             <View
@@ -31,10 +31,24 @@
                 android:id="@+id/txtNetwork"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="5dp"
                 android:text="4G·SYNC"
                 android:textColor="@color/r1_text_secondary"
                 android:textSize="9.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnOpenSettings"
+                android:layout_width="wrap_content"
+                android:layout_height="24dp"
+                android:layout_marginStart="7dp"
+                android:background="@drawable/bg_pill_dark"
+                android:gravity="center"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="⚙ CFG"
+                android:textColor="@color/r1_text_primary"
+                android:textSize="9sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -49,7 +63,7 @@
                 android:paddingEnd="6dp"
                 android:text="R1 PILOT"
                 android:textColor="@color/r1_text_primary"
-                android:textSize="11sp"
+                android:textSize="10.5sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -262,14 +276,14 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <!-- Quick hardware toolbar -->
+                <!-- Clean Session Toolbar: Back button + Session Title (no Cam/Stop clutter) -->
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="34dp"
+                    android:layout_height="36dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="6dp"
-                    android:paddingEnd="6dp">
+                    android:paddingStart="8dp"
+                    android:paddingEnd="10dp">
 
                     <TextView
                         android:id="@+id/btnBack"
@@ -279,41 +293,22 @@
                         android:gravity="center"
                         android:paddingStart="10dp"
                         android:paddingEnd="10dp"
-                        android:text="← LIST"
-                        android:textColor="@color/r1_text_primary"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-
-                    <View
-                        android:layout_width="0dp"
-                        android:layout_height="1dp"
-                        android:layout_weight="1" />
-
-                    <TextView
-                        android:id="@+id/btnAttachCam"
-                        android:layout_width="wrap_content"
-                        android:layout_height="26dp"
-                        android:layout_marginEnd="4dp"
-                        android:background="@drawable/bg_pill_dark"
-                        android:gravity="center"
-                        android:paddingStart="9dp"
-                        android:paddingEnd="9dp"
-                        android:text="CAM"
-                        android:textColor="@color/r1_text_primary"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/btnStopAgent"
-                        android:layout_width="wrap_content"
-                        android:layout_height="26dp"
-                        android:background="@drawable/bg_pill_dark"
-                        android:gravity="center"
-                        android:paddingStart="9dp"
-                        android:paddingEnd="9dp"
-                        android:text="STOP"
+                        android:text="‹ BACK"
                         android:textColor="@color/r1_orange"
-                        android:textSize="10sp"
+                        android:textSize="9.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtDetailSessionTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Session"
+                        android:textColor="@color/r1_text_primary"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -1249,15 +1244,114 @@
                 </ScrollView>
             </LinearLayout>
 
+            <!-- 8. FULL-SCREEN TYPE PROMPT SCREEN (only BACK and CAMERA up top; full-screen editor below) -->
+            <LinearLayout
+                android:id="@+id/viewCompose"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/r1_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#0D0F15"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp">
+
+                    <TextView
+                        android:id="@+id/btnComposeBack"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:background="@drawable/bg_pill_dark"
+                        android:gravity="center"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="‹ BACK"
+                        android:textColor="@color/r1_orange"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold" />
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
+
+                    <TextView
+                        android:id="@+id/btnComposeCam"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:background="@drawable/bg_pill_orange"
+                        android:gravity="center"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="◉ CAMERA"
+                        android:textColor="@color/r1_text_primary"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/r1_border" />
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:padding="8dp">
+
+                    <EditText
+                        android:id="@+id/editComposePrompt"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_card"
+                        android:gravity="top|start"
+                        android:hint="Type prompt for agent..."
+                        android:imeOptions="actionSend"
+                        android:inputType="textMultiLine|textCapSentences"
+                        android:paddingStart="12dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="52dp"
+                        android:textColor="@color/r1_text_primary"
+                        android:textColorHint="@color/r1_text_secondary"
+                        android:textSize="12.5sp" />
+
+                    <TextView
+                        android:id="@+id/btnComposeSend"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:layout_gravity="bottom|end"
+                        android:layout_margin="8dp"
+                        android:background="@drawable/bg_pill_orange"
+                        android:gravity="center"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="SEND ➤"
+                        android:textColor="@color/r1_text_primary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </FrameLayout>
+            </LinearLayout>
+
         </FrameLayout>
 
         <View
+            android:id="@+id/bottomDivider"
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:background="@color/r1_border" />
 
-        <!-- BOTTOM TACTILE BAR (54dp — big thumb-friendly CONFIG & CAMERA buttons; physical side button handles PTT) -->
+        <!-- BOTTOM TACTILE BAR (54dp — TYPE PROMPT on left, CAMERA on right; CONFIG moved to top bar) -->
         <LinearLayout
+            android:id="@+id/bottomBar"
             android:layout_width="match_parent"
             android:layout_height="54dp"
             android:background="#0E1016"
@@ -1267,14 +1361,14 @@
             android:paddingEnd="8dp">
 
             <TextView
-                android:id="@+id/btnOpenSettings"
+                android:id="@+id/btnTypePrompt"
                 android:layout_width="0dp"
                 android:layout_height="42dp"
                 android:layout_marginEnd="5dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_pill_dark"
                 android:gravity="center"
-                android:text="⚙  CONFIG"
+                android:text="⌨  TYPE"
                 android:textColor="@color/r1_text_primary"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />

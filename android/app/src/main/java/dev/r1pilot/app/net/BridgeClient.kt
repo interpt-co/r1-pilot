@@ -264,6 +264,22 @@ class BridgeClient(private val store: SettingsStore) {
         ProtocolParser.parsePromptResponse(raw)
     }
 
+    suspend fun setWebcamMode(
+        active: Boolean,
+        agentId: String? = null,
+        profileId: String? = null,
+        notifyAgent: Boolean = true,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val machine = resolveMachine(profileId)
+        val json = JSONObject()
+            .put("active", active)
+            .put("notify_agent", notifyAgent)
+        if (!agentId.isNullOrBlank()) json.put("agent_id", agentId)
+        val body = json.toString().toRequestBody("application/json".toMediaType())
+        val raw = executeWithFailover("/api/webcam/mode", machine) { it.post(body) }
+        JSONObject(raw).optBoolean("notified_agent", false)
+    }
+
     suspend fun uploadWebcamFrame(
         jpegBytes: ByteArray,
         angle: Int,

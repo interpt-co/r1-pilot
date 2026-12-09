@@ -21,6 +21,8 @@ import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -69,7 +71,7 @@ import kotlinx.coroutines.withContext
  */
 class MainActivity : AppCompatActivity() {
 
-    private enum class ScreenMode { MACHINES, PROVIDERS, AGENTS, DETAIL, SETTINGS, CAMERA }
+    private enum class ScreenMode { MACHINES, PROVIDERS, AGENTS, DETAIL, COMPOSE, SETTINGS, CAMERA }
     private enum class CameraPurpose { QR_PAIR, ATTACH_PHOTO, LIVE_WEBCAM }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -114,7 +116,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtBridgeUrl: TextView
     private lateinit var pairedMachinesList: LinearLayout
     private lateinit var btnOpenSettings: TextView
+    private lateinit var btnTypePrompt: TextView
     private lateinit var btnQuickCam: TextView
+    private lateinit var bottomBar: View
+    private lateinit var bottomDivider: View
+    private lateinit var txtDetailSessionTitle: TextView
+    private lateinit var viewCompose: View
+    private lateinit var editComposePrompt: EditText
     private lateinit var btnModePhoto: TextView
     private lateinit var btnModeWebcam: TextView
     private lateinit var btnModeQr: TextView
@@ -135,7 +143,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtPttTarget: TextView
     private lateinit var txtPttStatus: TextView
     private lateinit var txtPttSub: TextView
-    private lateinit var btnAttachCam: TextView
     private lateinit var bannerRunning: View
     private lateinit var txtActivityIcon: TextView
     private lateinit var txtRunningCommand: TextView
@@ -270,7 +277,13 @@ class MainActivity : AppCompatActivity() {
         txtBridgeUrl = findViewById(R.id.txtBridgeUrl)
         pairedMachinesList = findViewById(R.id.pairedMachinesList)
         btnOpenSettings = findViewById(R.id.btnOpenSettings)
+        btnTypePrompt = findViewById(R.id.btnTypePrompt)
         btnQuickCam = findViewById(R.id.btnQuickCam)
+        bottomBar = findViewById(R.id.bottomBar)
+        bottomDivider = findViewById(R.id.bottomDivider)
+        txtDetailSessionTitle = findViewById(R.id.txtDetailSessionTitle)
+        viewCompose = findViewById(R.id.viewCompose)
+        editComposePrompt = findViewById(R.id.editComposePrompt)
         btnModePhoto = findViewById(R.id.btnModePhoto)
         btnModeWebcam = findViewById(R.id.btnModeWebcam)
         btnModeQr = findViewById(R.id.btnModeQr)
@@ -291,7 +304,6 @@ class MainActivity : AppCompatActivity() {
         txtPttTarget = findViewById(R.id.txtPttTarget)
         txtPttStatus = findViewById(R.id.txtPttStatus)
         txtPttSub = findViewById(R.id.txtPttSub)
-        btnAttachCam = findViewById(R.id.btnAttachCam)
         bannerRunning = findViewById(R.id.bannerRunning)
         txtActivityIcon = findViewById(R.id.txtActivityIcon)
         txtRunningCommand = findViewById(R.id.txtRunningCommand)
@@ -395,6 +407,7 @@ class MainActivity : AppCompatActivity() {
             txtActivityChevron.text = if (activityExpanded) "▴" else "▾"
         }
         btnOpenSettings.setOnClickListener {
+            hideKeyboard()
             if (screenMode == ScreenMode.CAMERA) closeCamera()
             if (screenMode == ScreenMode.SETTINGS) {
                 showScreen(if (store.isPaired()) prevNonModalScreen else ScreenMode.MACHINES)
@@ -402,7 +415,30 @@ class MainActivity : AppCompatActivity() {
                 showScreen(ScreenMode.SETTINGS)
             }
         }
+        btnTypePrompt.setOnClickListener {
+            openComposeScreen()
+        }
+        findViewById<View>(R.id.btnComposeBack).setOnClickListener {
+            hideKeyboard()
+            showScreen(prevNonModalScreen)
+        }
+        findViewById<View>(R.id.btnComposeCam).setOnClickListener {
+            hideKeyboard()
+            openCamera(CameraPurpose.ATTACH_PHOTO)
+        }
+        findViewById<View>(R.id.btnComposeSend).setOnClickListener {
+            submitTypedPrompt()
+        }
+        editComposePrompt.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                submitTypedPrompt()
+                true
+            } else {
+                false
+            }
+        }
         btnQuickCam.setOnClickListener {
+            hideKeyboard()
             if (screenMode == ScreenMode.CAMERA) {
                 closeCamera()
             } else {
@@ -412,16 +448,6 @@ class MainActivity : AppCompatActivity() {
                     CameraPurpose.LIVE_WEBCAM
                 }
                 openCamera(defaultMode)
-            }
-        }
-        btnAttachCam.setOnClickListener {
-            openCamera(CameraPurpose.ATTACH_PHOTO)
-        }
-        findViewById<View>(R.id.btnStopAgent).setOnClickListener {
-            val agent = activeAgent ?: return@setOnClickListener
-            scope.launch {
-                runCatching { bridge.cancelAgent(agent.id, agent.sourceProfileId) }
-                refreshAgents()
             }
         }
         findViewById<View>(R.id.btnApprove).setOnClickListener { resolveCurrentApproval(true) }
@@ -682,6 +708,21 @@ class MainActivity : AppCompatActivity() {
                     }
                     return@connectWebSocket
                 }
+                if (raw.contains("tts_ready") && store.ttsEnabled) {
+                    runCatching {
+                        val obj = org.json.JSONObject(raw)
+                        val p = obj.optJSONObject("payload")
+                        val audioUrl = p?.optString("audio_url", "")?.ifBlank { null }
+                        if (audioUrl != null) {
+                            scope.launch {
+                                runCatching {
+                                    val bytes = bridge.downloadAudio(audioUrl, profileId)
+                                    audioPlayer.playBytes(bytes)
+                                }
+                            }
+                        }
+                    }
+                }
                 mainHandler.post {
                     refreshAgents()
                     activeAgent?.let { loadMessages(it.id, it.sourceProfileId, autoScroll = false) }
@@ -713,7 +754,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showScreen(mode: ScreenMode) {
-        if (mode != ScreenMode.SETTINGS && mode != ScreenMode.CAMERA) {
+        if (mode != ScreenMode.SETTINGS && mode != ScreenMode.CAMERA && mode != ScreenMode.COMPOSE) {
             prevNonModalScreen = mode
         }
         screenMode = mode
@@ -721,8 +762,14 @@ class MainActivity : AppCompatActivity() {
         viewProviders.visibility = if (mode == ScreenMode.PROVIDERS) View.VISIBLE else View.GONE
         viewAgents.visibility = if (mode == ScreenMode.AGENTS) View.VISIBLE else View.GONE
         viewDetail.visibility = if (mode == ScreenMode.DETAIL) View.VISIBLE else View.GONE
+        viewCompose.visibility = if (mode == ScreenMode.COMPOSE) View.VISIBLE else View.GONE
         viewSettings.visibility = if (mode == ScreenMode.SETTINGS) View.VISIBLE else View.GONE
         viewCamera.visibility = if (mode == ScreenMode.CAMERA) View.VISIBLE else View.GONE
+
+        // Hide bottom bar on full-screen Type Prompt screen so prompt box + keyboard own the whole screen
+        val showBottom = mode != ScreenMode.COMPOSE
+        bottomBar.visibility = if (showBottom) View.VISIBLE else View.GONE
+        bottomDivider.visibility = if (showBottom) View.VISIBLE else View.GONE
 
         btnOpenSettings.setBackgroundResource(
             if (mode == ScreenMode.SETTINGS) R.drawable.bg_pill_orange else R.drawable.bg_pill_dark
@@ -735,19 +782,87 @@ class MainActivity : AppCompatActivity() {
         txtHeaderTitle.text = when (mode) {
             ScreenMode.MACHINES -> "R1 PILOT"
             ScreenMode.PROVIDERS -> (selectedMachineName ?: "MACHINE").uppercase()
-            ScreenMode.AGENTS -> "${providerLabel(selectedProvider)} · ${(selectedMachineName ?: "").uppercase()}"
-            ScreenMode.DETAIL -> {
-                val a = activeAgent
-                if (a != null) "${providerLabel(a.provider)} · ${a.name}" else "AGENT"
-            }
+            ScreenMode.AGENTS -> providerLabel(selectedProvider)
+            ScreenMode.DETAIL -> "" // Session title now lives on the second bar next to BACK
+            ScreenMode.COMPOSE -> "PROMPT"
             ScreenMode.SETTINGS -> "CONFIG"
             ScreenMode.CAMERA -> when (cameraPurpose) {
                 CameraPurpose.QR_PAIR -> "PAIR QR"
-                CameraPurpose.LIVE_WEBCAM -> "LIVE WEBCAM"
-                CameraPurpose.ATTACH_PHOTO -> "R1 CAMERA"
+                CameraPurpose.LIVE_WEBCAM -> "WEBCAM"
+                CameraPurpose.ATTACH_PHOTO -> "CAMERA"
             }
         }
+        if (mode == ScreenMode.DETAIL) {
+            val a = activeAgent
+            txtDetailSessionTitle.text = if (a != null) "${providerLabel(a.provider)} · ${a.name}" else "Session"
+        }
         if (mode == ScreenMode.SETTINGS) refreshSettingsLabels()
+    }
+
+    private fun openComposeScreen() {
+        val target = activeAgent ?: agentAdapter.focusedAgent()
+        if (target == null) {
+            Toast.makeText(this, "Open or select a session first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val hintSuffix = if (pendingPhotoJpeg != null) " (photo attached)" else ""
+        editComposePrompt.hint = "Message ${target.name}$hintSuffix..."
+        showScreen(ScreenMode.COMPOSE)
+        editComposePrompt.requestFocus()
+        editComposePrompt.postDelayed({
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(editComposePrompt, InputMethodManager.SHOW_IMPLICIT)
+        }, 120L)
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        currentFocus?.let { imm?.hideSoftInputFromWindow(it.windowToken, 0) }
+    }
+
+    private fun submitTypedPrompt() {
+        val text = editComposePrompt.text.toString().trim()
+        val photo = pendingPhotoJpeg
+        if (text.isBlank() && photo == null) {
+            Toast.makeText(this, "Type a prompt first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val target = activeAgent ?: agentAdapter.focusedAgent() ?: return
+        hideKeyboard()
+        editComposePrompt.setText("")
+        setPendingPhoto(null)
+
+        vuMeter.setLoading(true)
+        txtPttTarget.text = "${providerLabel(target.provider)} · ${target.name.uppercase()}"
+        txtPttStatus.text = "SENDING PROMPT..."
+        txtPttSub.text = "Delivering over ${powerHelper.transportLabel()}..."
+        viewPttHud.visibility = View.VISIBLE
+
+        scope.launch {
+            try {
+                val resp = bridge.sendTextPrompt(
+                    agentId = target.id,
+                    text = text,
+                    profileId = target.sourceProfileId,
+                    imageJpeg = photo,
+                    speakReply = store.ttsEnabled,
+                )
+                vuMeter.setLoading(false)
+                viewPttHud.visibility = View.GONE
+                val list = runCatching { bridge.fetchAgents(target.sourceProfileId) }.getOrNull()
+                val nextTarget = list?.find { it.id == resp.agentId } ?: target
+                refreshAgents()
+                openAgentDetail(nextTarget)
+                if (store.ttsEnabled && resp.audioUrl != null) {
+                    val bytes = bridge.downloadAudio(resp.audioUrl, target.sourceProfileId)
+                    audioPlayer.playBytes(bytes)
+                }
+            } catch (e: Exception) {
+                vuMeter.setLoading(false)
+                viewPttHud.visibility = View.GONE
+                Toast.makeText(this@MainActivity, e.message ?: "Send failed", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     companion object {
@@ -828,6 +943,7 @@ class MainActivity : AppCompatActivity() {
         transcriptAdapter.setFontScale(scale)
         txtCmdOutputBody.textSize = 9.5f * scale
         txtRunningCommand.textSize = 10.0f * scale
+        editComposePrompt.textSize = 12.5f * scale
     }
 
     private fun applyWindowBrightness(pct: Int) {
@@ -1167,12 +1283,10 @@ class MainActivity : AppCompatActivity() {
     private fun setPendingPhoto(jpeg: ByteArray?) {
         pendingPhotoJpeg = jpeg
         if (jpeg != null) {
-            btnAttachCam.text = "CAM✓"
             val bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
             if (bmp != null) imgAttachedThumb.setImageBitmap(bmp)
             barAttachedPhoto.visibility = View.VISIBLE
         } else {
-            btnAttachCam.text = "CAM"
             barAttachedPhoto.visibility = View.GONE
         }
     }
@@ -1443,6 +1557,22 @@ class MainActivity : AppCompatActivity() {
                 snapBtn.visibility = View.VISIBLE
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 connectLiveSocket(selectedProfileId)
+                // Inform active agent that R1 entered Webcam Mode so it can pull frames whenever it wants!
+                val notifyTarget = activeAgent ?: agentAdapter.focusedAgent()
+                val profileId = notifyTarget?.sourceProfileId?.ifBlank { null } ?: selectedProfileId
+                scope.launch {
+                    val notified = runCatching {
+                        bridge.setWebcamMode(
+                            active = true,
+                            agentId = notifyTarget?.id,
+                            profileId = profileId,
+                            notifyAgent = notifyTarget != null,
+                        )
+                    }.getOrDefault(false)
+                    if (notified && screenMode == ScreenMode.CAMERA && cameraPurpose == CameraPurpose.LIVE_WEBCAM) {
+                        txtCameraBanner.text = "● LIVE WEBCAM · AGENT NOTIFIED"
+                    }
+                }
             }
         }
         showScreen(ScreenMode.CAMERA)
@@ -1515,9 +1645,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closeCamera() {
+        val wasWebcam = cameraPurpose == CameraPurpose.LIVE_WEBCAM
         mainHandler.removeCallbacks(webcamStreamRunnable)
         applyScreenTimeout(store.screenTimeoutIndex) // restore normal timeout after Webcam Mode
         cameraController.stopPreview(stowCamera = true)
+        if (wasWebcam) {
+            val profileId = activeAgent?.sourceProfileId?.ifBlank { null } ?: selectedProfileId
+            scope.launch {
+                runCatching { bridge.setWebcamMode(active = false, agentId = activeAgent?.id, profileId = profileId, notifyAgent = false) }
+            }
+        }
         showScreen(prevNonModalScreen)
     }
 

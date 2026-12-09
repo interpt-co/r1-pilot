@@ -27,6 +27,16 @@ class VoiceEngine:
     def __init__(self, config: VoiceConfig, vault: SecretVault | None = None):
         self.config = config
         self.vault = vault
+        self._http: httpx.AsyncClient | None = None
+        self._cached_gemini_model: str | None = None
+
+    def _client(self) -> httpx.AsyncClient:
+        if self._http is None or self._http.is_closed:
+            self._http = httpx.AsyncClient(
+                timeout=httpx.Timeout(30.0, connect=6.0),
+                limits=httpx.Limits(max_keepalive_connections=6, max_connections=12),
+            )
+        return self._http
 
     def _openai_key(self) -> str | None:
         return (
@@ -122,16 +132,23 @@ class VoiceEngine:
     ) -> str:
         if not api_key:
             raise RuntimeError(f"Missing API key for STT endpoint {url}")
-        async with httpx.AsyncClient(timeout=45.0) as client:
+        client = self._client()
+        resp = await client.post(
+            url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            data={"model": model, "response_format": "json"},
+            files={"file": (filename, audio_bytes, "audio/wav")},
+        )
+        if resp.status_code == 404 and model == "gpt-4o-mini-transcribe":
             resp = await client.post(
                 url,
                 headers={"Authorization": f"Bearer {api_key}"},
-                data={"model": model},
+                data={"model": "whisper-1", "response_format": "json"},
                 files={"file": (filename, audio_bytes, "audio/wav")},
             )
-            resp.raise_for_status()
-            data = resp.json()
-            return str(data.get("text", "")).strip()
+        resp.raise_for_status()
+        data = resp.json()
+        return str(data.get("text", "")).strip()
 
     async def _transcribe_gemini(self, audio_bytes: bytes, filename: str) -> str:
         api_key = self._gemini_key()
@@ -145,37 +162,52 @@ class VoiceEngine:
                     "parts": [
                         {
                             "text": (
-                                "Transcribe this short voice command verbatim. "
-                                "Return only the spoken transcript, no commentary. "
-                                "If there is only silence or noise, return an empty string."
+                                "Transcribe speech verbatim. Return only the spoken text, "
+                                "or empty string if silence."
                             )
                         },
                         {"inline_data": {"mime_type": mime, "data": encoded}},
                     ]
                 }
-            ]
+            ],
+            "generationConfig": {
+                "temperature": 0.0,
+                "maxOutputTokens": 256,
+                "thinkingConfig": {"thinkingBudget": 0},
+            },
         }
-        models = ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+        base_models = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+        if self._cached_gemini_model and self._cached_gemini_model in base_models:
+            models = [self._cached_gemini_model] + [m for m in base_models if m != self._cached_gemini_model]
+        else:
+            models = base_models
+
         last_err: Exception | None = None
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            for model in models:
-                url = (
-                    f"https://generativelanguage.googleapis.com/v1beta/models/"
-                    f"{model}:generateContent?key={api_key}"
+        client = self._client()
+        for model in models:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model}:generateContent?key={api_key}"
+            )
+            resp = await client.post(url, json=body)
+            if resp.status_code == 400 and "thinkingConfig" in resp.text:
+                # Older Gemini 2.0 fallback doesn't accept thinkingConfig
+                body_no_think = {k: v for k, v in body.items()}
+                body_no_think["generationConfig"] = {"temperature": 0.0, "maxOutputTokens": 256}
+                resp = await client.post(url, json=body_no_think)
+            if resp.status_code == 404:
+                last_err = httpx.HTTPStatusError(
+                    f"Model {model} not found", request=resp.request, response=resp
                 )
-                resp = await client.post(url, json=body)
-                if resp.status_code == 404:
-                    last_err = httpx.HTTPStatusError(
-                        f"Model {model} not found", request=resp.request, response=resp
-                    )
-                    continue
-                resp.raise_for_status()
-                payload = resp.json()
-                candidates = payload.get("candidates", [])
-                if not candidates:
-                    return ""
-                parts = candidates[0].get("content", {}).get("parts", [])
-                return " ".join(p.get("text", "") for p in parts).strip()
+                continue
+            resp.raise_for_status()
+            self._cached_gemini_model = model
+            payload = resp.json()
+            candidates = payload.get("candidates", [])
+            if not candidates:
+                return ""
+            parts = candidates[0].get("content", {}).get("parts", [])
+            return " ".join(p.get("text", "") for p in parts).strip()
         raise last_err or RuntimeError("No Gemini STT model available")
 
     async def _transcribe_whisper_cli(self, audio_bytes: bytes, filename: str) -> str:

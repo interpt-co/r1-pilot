@@ -31,7 +31,14 @@ class WebcamHub:
         self._frame_count: int = 0
         self._width: int = 0
         self._height: int = 0
+        self._explicit_active: bool = False
+        self._active_agent_id: str | None = None
         self._waiters: list[asyncio.Event] = []
+
+    def set_stream_active(self, active: bool, agent_id: str | None = None) -> dict[str, Any]:
+        self._explicit_active = active
+        self._active_agent_id = agent_id if active else None
+        return self.status()
 
     def push_frame(
         self,
@@ -63,6 +70,8 @@ class WebcamHub:
         return self._latest_bytes, self.status()
 
     def is_active(self, stale_seconds: float = 12.0) -> bool:
+        if self._explicit_active:
+            return True
         if self._latest_bytes is None or self._updated_mono <= 0:
             return False
         return (time.monotonic() - self._updated_mono) <= stale_seconds
@@ -75,6 +84,8 @@ class WebcamHub:
         )
         return {
             "active": self.is_active(),
+            "streaming_flag": self._explicit_active,
+            "agent_id": self._active_agent_id,
             "has_frame": self._latest_bytes is not None,
             "frame_count": self._frame_count,
             "age_ms": age_ms,

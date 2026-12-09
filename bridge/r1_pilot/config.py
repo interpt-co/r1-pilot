@@ -32,7 +32,7 @@ class VoiceConfig(BaseModel):
     openai_api_key: str | None = None
     groq_api_key: str | None = None
     gemini_api_key: str | None = None
-    stt_model: str = "whisper-1"
+    stt_model: str = "gpt-4o-mini-transcribe"
     groq_stt_model: str = "whisper-large-v3-turbo"
     tts_voice: str = "alloy"
     macos_voice: str = "Samantha"

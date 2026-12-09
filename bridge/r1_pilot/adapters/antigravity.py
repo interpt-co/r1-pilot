@@ -555,25 +555,9 @@ class AntigravityAdapter(AgentAdapter):
 
             if delivered:
                 self._last_created_ids[agent_id] = agent_id
-
-                # Wait briefly for Antigravity to finish a quick turn and return the assistant reply for TTS
-                for _ in range(18):
-                    await asyncio.sleep(1.2)
-                    try:
-                        msgs, _, _ = self._parse_transcript(conv_id)
-                        assistant_msgs = [m for m in msgs if m.role == MessageRole.ASSISTANT and m.text]
-                        if self._has_live_api():
-                            status_obj = await self._rpc("GetConversation", {"conversationId": conv_id})
-                            state = status_obj.get("state") or {}
-                            if state.get("runState") == "RUN_STATE_IDLE" and len(assistant_msgs) > prev_assistant_count:
-                                return assistant_msgs[-1].text
-                        elif len(assistant_msgs) > prev_assistant_count:
-                            return assistant_msgs[-1].text
-                    except Exception as exc:
-                        logger.debug("Polling Antigravity conversation %s failed: %s", conv_id, exc)
-                        break
-
-                return "Sent to Antigravity."
+                # Return immediately after delivering so PTT overlay clears in <1s!
+                # Live transcript sync pushes the reply over WebSocket + async TTS fires when done.
+                return ""
 
         # 2. Fallback / new conversation: create via ConversationService
         body: dict[str, Any] = {
