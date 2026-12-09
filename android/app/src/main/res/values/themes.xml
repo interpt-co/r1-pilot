@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.R1Pilot" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/r1_bg</item>
+        <item name="android:statusBarColor">@color/r1_bg</item>
+        <item name="android:navigationBarColor">@color/r1_bg</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textColor">@color/r1_text_primary</item>
+    </style>
+</resources>

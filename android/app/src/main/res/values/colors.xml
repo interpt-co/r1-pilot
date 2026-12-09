@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Rabbit R1 Industrial Hardware Palette -->
+    <color name="r1_bg">#0B0C0F</color>
+    <color name="r1_surface">#14161D</color>
+    <color name="r1_surface_focus">#1E212B</color>
+    <color name="r1_border">#272B36</color>
+    <color name="r1_orange">#FF4D00</color>
+    <color name="r1_orange_dim">#4D1A06</color>
+    <color name="r1_text_primary">#F4F5F7</color>
+    <color name="r1_text_secondary">#8E95A8</color>
+    <color name="r1_status_idle">#22C55E</color>
+    <color name="r1_status_running">#FF4D00</color>
+    <color name="r1_status_approval">#F59E0B</color>
+    <color name="r1_status_error">#EF4444</color>
+    <color name="r1_bubble_user">#2A160D</color>
+    <color name="r1_bubble_agent">#161922</color>
+</resources>

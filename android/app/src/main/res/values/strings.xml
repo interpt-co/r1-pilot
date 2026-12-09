@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">R1 Pilot</string>
+    <string name="hint_ptt">HOLD PTT</string>
+    <string name="hint_wheel">WHEEL · TAP</string>
+    <string name="listening">LISTENING…</string>
+    <string name="thinking">THINKING…</string>
+    <string name="unpaired_title">PAIR WITH BRIDGE</string>
+    <string name="unpaired_body">Run `r1-pilot start` on your Mac or Linux host, then tap SCAN QR.</string>
+</resources>

@@ -1,0 +1,3 @@
+-keep class dev.r1pilot.app.net.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
