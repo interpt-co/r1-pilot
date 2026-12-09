@@ -3,127 +3,233 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>R1 Pilot — Rabbit R1 Hardware Simulator (240×282)</title>
+  <title>R1 Pilot — Rabbit R1 Hardware Simulator</title>
   <style>
     :root {
-      --r1-orange: #FF4D00;
-      --r1-orange-dark: #D63B00;
-      --bg: #0D0E11;
-      --card: #16181E;
-      --card-focus: #1F222B;
-      --border: #2A2E39;
+      --r1-orange-hi: #FF661A;
+      --r1-orange: #FE5000;
+      --r1-orange-lo: #D93E00;
+      --bg: #0B0C0F;
+      --card: #15171F;
+      --card-focus: #1E212C;
+      --border: #272B36;
       --text: #F4F5F7;
       --muted: #8C92A4;
       --ok: #22C55E;
       --warn: #F59E0B;
+      --cyan: #38BDF8;
+      --claude: #E07A5F;
     }
     * { box-sizing: border-box; user-select: none; }
     body {
       margin: 0;
       min-height: 100vh;
-      background: radial-gradient(circle at 30% 20%, #1c1f27, #0a0b0e);
+      background: radial-gradient(circle at 28% 22%, #1c1f28, #090a0d 72%);
       color: var(--text);
       font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 40px;
-      padding: 24px;
+      gap: 44px;
+      padding: 28px;
       flex-wrap: wrap;
+    }
+
+    /* Authentic 1:1 Square Teenage Engineering Rabbit R1 Chassis */
+    .r1-wrap {
+      position: relative;
+      padding-right: 12px;
     }
     .r1-chassis {
       position: relative;
-      width: 396px;
-      height: 368px;
-      background: linear-gradient(145deg, #ff5d14, var(--r1-orange) 55%, var(--r1-orange-dark));
-      border-radius: 34px;
-      padding: 22px;
-      box-shadow: 0 32px 80px rgba(0, 0, 0, 0.65), inset 0 2px 3px rgba(255, 255, 255, 0.35);
+      width: 410px;
+      height: 410px;
+      background: linear-gradient(145deg, var(--r1-orange-hi) 0%, var(--r1-orange) 48%, var(--r1-orange-lo) 100%);
+      border-radius: 54px;
+      padding: 24px 22px 24px 24px;
+      box-shadow:
+        0 34px 80px rgba(0, 0, 0, 0.72),
+        0 6px 18px rgba(254, 80, 0, 0.18),
+        inset 0 2px 3px rgba(255, 190, 150, 0.45),
+        inset 0 -4px 8px rgba(130, 32, 0, 0.45);
       display: flex;
-      gap: 18px;
-      align-items: center;
+      gap: 20px;
+      align-items: stretch;
     }
+
+    /* Flush left black glass screen bezel (2.88" 3:4 portrait) */
     .r1-screen-bezel {
-      width: 256px;
-      height: 300px;
-      background: #060708;
-      border-radius: 16px;
-      padding: 8px;
-      box-shadow: inset 0 3px 10px rgba(0,0,0,0.9);
+      width: 244px;
+      height: 100%;
+      background: #07080A;
+      border-radius: 22px;
+      padding: 10px;
+      box-shadow:
+        inset 0 2px 8px rgba(0, 0, 0, 0.95),
+        0 1px 0 rgba(255, 255, 255, 0.14);
+      display: flex;
+      flex-direction: column;
     }
     .r1-screen {
-      width: 240px;
-      height: 284px;
+      flex: 1;
       background: var(--bg);
-      border-radius: 10px;
+      border-radius: 13px;
       overflow: hidden;
       display: flex;
       flex-direction: column;
       position: relative;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
     }
-    .r1-controls {
+
+    /* Right column: Rotating Camera Eye + Iconic Off-White Scroll Wheel + Speaker Grille */
+    .r1-right-col {
       flex: 1;
-      height: 100%;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      padding: 12px 0;
+      padding: 4px 0;
     }
-    .r1-camera {
-      width: 66px;
-      height: 66px;
-      border-radius: 18px;
-      background: #14161a;
+
+    /* Rotating Camera Turret ("Rabbit Eye") */
+    .r1-camera-housing {
+      width: 88px;
+      height: 88px;
+      border-radius: 20px;
+      background: #101217;
+      padding: 6px;
+      box-shadow:
+        inset 0 4px 10px rgba(0, 0, 0, 0.9),
+        0 1px 0 rgba(255, 255, 255, 0.22);
+      cursor: pointer;
+    }
+    .r1-camera-turret {
+      width: 100%;
+      height: 100%;
+      border-radius: 14px;
+      background: linear-gradient(160deg, #252831, #14161c);
+      border: 1px solid #323746;
       display: grid;
       place-items: center;
-      cursor: pointer;
-      box-shadow: inset 0 3px 8px rgba(0,0,0,0.8);
-      border: 2px solid rgba(0,0,0,0.25);
+      transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+      position: relative;
+    }
+    .r1-camera-turret.flipped { transform: rotateX(180deg); }
+    .r1-camera-ring {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: #090b0f;
+      border: 3px solid #2d3240;
+      display: grid;
+      place-items: center;
+      box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.9);
     }
     .r1-camera-lens {
-      width: 34px;
-      height: 34px;
+      width: 30px;
+      height: 30px;
       border-radius: 50%;
-      background: radial-gradient(circle at 35% 35%, #374151, #090a0d 70%);
-      border: 3px solid #2b2f38;
+      background: radial-gradient(circle at 36% 32%, #6096ba 0%, #1a2638 35%, #07090d 72%, #1d2331 100%);
+      position: relative;
+    }
+    .r1-camera-lens::after {
+      content: "";
+      position: absolute;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: rgba(186, 230, 253, 0.55);
+      top: 5px;
+      left: 6px;
+    }
+
+    /* Iconic Off-White Teenage Engineering Analog Scroll Wheel */
+    .r1-wheel-well {
+      width: 72px;
+      height: 124px;
+      border-radius: 36px;
+      background: linear-gradient(180deg, #9c2b00, #ba3500 50%, #9c2b00);
+      padding: 6px;
+      box-shadow:
+        inset 0 6px 12px rgba(70, 14, 0, 0.8),
+        0 1px 1px rgba(255, 190, 150, 0.35);
+      display: flex;
     }
     .r1-wheel {
-      width: 66px;
-      height: 128px;
-      border-radius: 22px;
-      background: repeating-linear-gradient(180deg, #272930 0px, #272930 6px, #16181d 6px, #16181d 12px);
-      box-shadow: inset 0 4px 10px rgba(0,0,0,0.85), 0 2px 4px rgba(0,0,0,0.35);
+      flex: 1;
+      border-radius: 30px;
+      background:
+        repeating-linear-gradient(
+          180deg,
+          rgba(0, 0, 0, 0) 0px,
+          rgba(0, 0, 0, 0) 7px,
+          rgba(140, 136, 126, 0.35) 7px,
+          rgba(140, 136, 126, 0.35) 9px
+        ),
+        linear-gradient(180deg, #d1cfc7 0%, #f8f7f3 32%, #f1f0eb 68%, #bfbcae 100%);
+      box-shadow:
+        0 4px 10px rgba(0, 0, 0, 0.35),
+        inset 0 2px 2px rgba(255, 255, 255, 0.9);
       cursor: ns-resize;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       align-items: center;
-      padding: 8px 0;
-      color: rgba(255,255,255,0.45);
-      font-size: 11px;
+      padding: 10px 0;
+      color: rgba(110, 105, 96, 0.65);
+      font-size: 9px;
+      font-weight: 700;
+      transition: background-position 0.08s linear;
     }
+
+    /* Micro-perforated Speaker Dot Grille */
+    .r1-speaker-grille {
+      width: 78px;
+      height: 78px;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      grid-template-rows: repeat(5, 1fr);
+      gap: 7px;
+      padding: 6px;
+    }
+    .r1-speaker-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #7c2200;
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.65), 0 0.5px 0 rgba(255, 165, 120, 0.28);
+      margin: auto;
+    }
+
+    /* Tactile Right-Edge PTT Side Button */
     .r1-ptt {
       position: absolute;
-      right: -12px;
-      top: 120px;
+      right: 2px;
+      top: 108px;
       width: 14px;
-      height: 76px;
+      height: 86px;
       border-radius: 0 8px 8px 0;
-      background: #1a1c22;
+      background: linear-gradient(90deg, #d83e00, #ff641c 65%, #e14200);
       border: none;
       cursor: pointer;
-      box-shadow: 3px 0 8px rgba(0,0,0,0.45);
-      transition: transform 0.06s;
+      box-shadow:
+        3px 0 10px rgba(0, 0, 0, 0.45),
+        inset 0 1px 1px rgba(255, 200, 165, 0.45);
+      transition: transform 0.07s ease, filter 0.07s ease;
     }
-    .r1-ptt.pressed { transform: translateX(-3px); background: #fff; }
+    .r1-ptt.pressed {
+      transform: translateX(-4px);
+      filter: brightness(1.18);
+    }
+
+    /* Screen Interior (mirrors live R1 Pilot APK UI) */
     .status-bar {
       height: 24px;
       padding: 0 8px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-size: 10px;
+      font-size: 9.5px;
       border-bottom: 1px solid var(--border);
       color: var(--muted);
     }
@@ -144,41 +250,63 @@
       background: var(--card);
       border: 1.5px solid var(--border);
       border-radius: 10px;
-      padding: 8px;
+      padding: 7px 8px;
       cursor: pointer;
     }
     .card.focused {
       background: var(--card-focus);
       border-color: var(--r1-orange);
     }
-    .card-title { font-size: 11px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .card-sub { font-size: 9px; color: var(--muted); margin-top: 2px; }
-    .card-preview { font-size: 10px; color: #cfd3df; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .tag {
+      display: inline-block;
+      font-size: 7.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+    .tag.ag { color: var(--cyan); }
+    .tag.cc { color: var(--claude); }
+    .card-title { font-size: 10.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card-sub { font-size: 8.5px; color: var(--muted); margin-top: 2px; }
+    .card-preview { font-size: 9.5px; color: #cfd3df; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     .bottom-bar {
-      height: 30px;
+      height: 32px;
       border-top: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 8px;
-      font-size: 10px;
-      background: #101217;
+      padding: 0 7px;
+      font-size: 9.5px;
+      background: #101218;
+    }
+    .mini-btn {
+      padding: 3px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 8.5px;
+      font-weight: 700;
+      cursor: pointer;
     }
     .pill {
-      padding: 2px 7px;
+      padding: 4px 10px;
       border-radius: 999px;
       background: var(--r1-orange);
       color: #fff;
       font-weight: 700;
-      font-size: 9px;
+      font-size: 8.5px;
+      cursor: pointer;
     }
-    .msg { padding: 6px 8px; border-radius: 8px; font-size: 10px; line-height: 1.35; white-space: pre-wrap; word-break: break-word; }
-    .msg.user { background: #26160f; border: 1px solid #5c2710; align-self: flex-end; max-width: 92%; }
-    .msg.assistant { background: #171a22; border: 1px solid var(--border); align-self: flex-start; max-width: 96%; }
+    .msg { padding: 6px 8px; border-radius: 8px; font-size: 9.5px; line-height: 1.38; white-space: pre-wrap; word-break: break-word; }
+    .msg.user { background: #26160f; border: 1px solid #6e280a; align-self: flex-end; max-width: 92%; }
+    .msg.assistant { background: #161922; border: 1px solid var(--border); align-self: flex-start; max-width: 98%; }
     .ptt-overlay {
       position: absolute;
-      inset: 24px 0 30px 0;
-      background: rgba(13,14,17,0.95);
+      inset: 24px 0 32px 0;
+      background: rgba(11, 12, 15, 0.96);
       display: none;
       flex-direction: column;
       align-items: center;
@@ -188,20 +316,24 @@
       text-align: center;
     }
     .ptt-overlay.active { display: flex; }
+    .vu-bars { display: flex; gap: 4px; align-items: center; height: 42px; }
+    .vu-bar { width: 5px; border-radius: 3px; background: var(--r1-orange); animation: pulseBar 0.55s ease-in-out infinite alternate; }
+    @keyframes pulseBar { from { height: 8px; opacity: 0.45; } to { height: 38px; opacity: 1; } }
+
     .side-panel {
-      max-width: 360px;
-      background: #14161c;
+      max-width: 340px;
+      background: #14161d;
       border: 1px solid var(--border);
       border-radius: 16px;
       padding: 18px;
       font-size: 12px;
       line-height: 1.5;
     }
-    .side-panel h2 { margin: 0 0 8px; font-size: 15px; color: var(--r1-orange); }
+    .side-panel h2 { margin: 0 0 8px; font-size: 14px; color: var(--r1-orange); letter-spacing: 0.4px; }
     .input-row { display: flex; gap: 6px; margin-top: 10px; }
     .input-row input {
-      flex: 1; background: #0d0e11; border: 1px solid var(--border); border-radius: 8px;
-      color: var(--text); padding: 8px; font-family: inherit; font-size: 12px;
+      flex: 1; background: #0b0c0f; border: 1px solid var(--border); border-radius: 8px;
+      color: var(--text); padding: 8px; font-family: inherit; font-size: 11.5px;
     }
     .input-row button {
       background: var(--r1-orange); color: #fff; border: none; border-radius: 8px;
@@ -211,55 +343,82 @@
   </style>
 </head>
 <body>
-  <div class="r1-chassis">
-    <div class="r1-screen-bezel">
-      <div class="r1-screen" id="screen">
-        <div class="status-bar">
-          <span><span class="dot ok" id="connDot"></span><span id="connLabel">4G·SYNC</span></span>
-          <span id="headerTitle">AGENTS</span>
-          <span>94%</span>
+  <div class="r1-wrap">
+    <div class="r1-chassis">
+      <div class="r1-screen-bezel">
+        <div class="r1-screen" id="screen">
+          <div class="status-bar">
+            <span><span class="dot ok" id="connDot"></span><span id="connLabel">WIFI·SYNC</span></span>
+            <span id="headerTitle">R1 PILOT</span>
+            <span>96%</span>
+          </div>
+          <div class="content" id="content"></div>
+          <div class="ptt-overlay" id="pttOverlay">
+            <div class="vu-bars">
+              <div class="vu-bar" style="animation-delay:0.0s"></div>
+              <div class="vu-bar" style="animation-delay:0.12s"></div>
+              <div class="vu-bar" style="animation-delay:0.24s"></div>
+              <div class="vu-bar" style="animation-delay:0.08s"></div>
+              <div class="vu-bar" style="animation-delay:0.32s"></div>
+              <div class="vu-bar" style="animation-delay:0.18s"></div>
+              <div class="vu-bar" style="animation-delay:0.28s"></div>
+              <div class="vu-bar" style="animation-delay:0.05s"></div>
+              <div class="vu-bar" style="animation-delay:0.2s"></div>
+              <div class="vu-bar" style="animation-delay:0.14s"></div>
+            </div>
+            <div style="font-size:12px;font-weight:700;">● REC  LISTENING</div>
+            <div style="font-size:9.5px;color:var(--muted);">Release side PTT to send</div>
+          </div>
+          <div class="bottom-bar">
+            <div style="display:flex;gap:4px;">
+              <span class="mini-btn" id="backMini">LIST</span>
+              <span class="mini-btn" id="eyeMini">EYE</span>
+            </div>
+            <span class="pill" id="pttHint">HOLD PTT</span>
+          </div>
         </div>
-        <div class="content" id="content"></div>
-        <div class="ptt-overlay" id="pttOverlay">
-          <div style="width:44px;height:44px;border-radius:50%;background:var(--r1-orange);display:grid;place-items:center;font-weight:700;">MIC</div>
-          <div style="font-size:12px;font-weight:700;">LISTENING...</div>
-          <div style="font-size:10px;color:var(--muted);">Release Space / PTT to send</div>
+      </div>
+
+      <div class="r1-right-col">
+        <!-- Top-Right Rotating Camera Eye -->
+        <div class="r1-camera-housing" id="camBtn" title="Click to swivel rotating camera eye (0° / 180°)">
+          <div class="r1-camera-turret" id="camTurret">
+            <div class="r1-camera-ring">
+              <div class="r1-camera-lens"></div>
+            </div>
+          </div>
         </div>
-        <div class="bottom-bar">
-          <span id="hintLeft">WHEEL: SCROLL</span>
-          <span class="pill" id="pttHint">HOLD PTT</span>
+
+        <!-- Middle-Right Iconic Off-White Scroll Wheel -->
+        <div class="r1-wheel-well">
+          <div class="r1-wheel" id="wheel" title="Scroll with mouse wheel or click top/bottom">
+            <span>▲</span>
+            <span>▼</span>
+          </div>
         </div>
+
+        <!-- Bottom-Right Speaker Dot Grille -->
+        <div class="r1-speaker-grille" id="speakerGrille" title="R1 Speaker"></div>
       </div>
     </div>
-    <div class="r1-controls">
-      <div class="r1-camera" id="camBtn" title="Camera Eye (click to snap test photo)">
-        <div class="r1-camera-lens"></div>
-      </div>
-      <div class="r1-wheel" id="wheel" title="Use mouse wheel or click top/bottom to scroll">
-        <span>▲</span>
-        <span>WHEEL</span>
-        <span>▼</span>
-      </div>
-    </div>
-    <button class="r1-ptt" id="pttBtn" title="Hold PTT button (or Spacebar) to dictate"></button>
+
+    <!-- Right-Edge Tactile Side PTT Button -->
+    <button class="r1-ptt" id="pttBtn" title="Hold side PTT button (or Spacebar)"></button>
   </div>
 
   <div class="side-panel">
-    <h2>R1 Pilot Simulator</h2>
-    <p>Live 240×282 hardware preview connected directly to your local <code>r1-pilot</code> bridge.</p>
+    <h2>R1 Pilot · Hardware Simulator</h2>
+    <p>Live 1:1 Rabbit R1 preview connected directly to your local <code>r1-pilot</code> bridge.</p>
     <ul>
-      <li><b>Mouse Wheel / ↑ ↓</b>: Scroll R1 wheel</li>
-      <li><b>Click card / Enter</b>: Open agent or go back (<code>Esc</code>)</li>
-      <li><b>Hold Side Button / Space</b>: Push-to-Talk dictation</li>
+      <li><b>Off-White Scroll Wheel / ↑ ↓</b>: Browse agents &amp; scroll chat</li>
+      <li><b>Tap Card / Enter</b>: Open conversation (<code>Esc</code> to go back)</li>
+      <li><b>Hold Right Side Button</b>: Push-to-Talk capture preview</li>
+      <li><b>Click Camera Eye</b>: Swivel rotating turret (0° ↔ 180°)</li>
     </ul>
     <div class="input-row">
-      <input id="quickText" placeholder="Send quick prompt to focused agent..." />
+      <input id="quickText" placeholder="Send prompt to focused agent..." />
       <button id="sendBtn">Send</button>
     </div>
-    <p style="margin-top:12px;color:var(--muted);font-size:11px;">
-      Pairing JSON:<br/>
-      <code style="word-break:break-all;font-size:10px;">__PAIRING_JSON__</code>
-    </p>
   </div>
 
   <script>
@@ -268,6 +427,15 @@
     let selectedIndex = 0;
     let activeAgent = null;
     let messages = [];
+    let wheelOffset = 0;
+
+    // Populate 5x5 machined speaker dot grille
+    const grille = document.getElementById("speakerGrille");
+    for (let i = 0; i < 25; i++) {
+      const d = document.createElement("div");
+      d.className = "r1-speaker-dot";
+      grille.appendChild(d);
+    }
 
     const headers = () => ({ "Authorization": `Bearer ${TOKEN}`, "Content-Type": "application/json" });
 
@@ -280,8 +448,8 @@
 
     async function openAgent(agent) {
       activeAgent = agent;
-      document.getElementById("headerTitle").textContent = agent.name.slice(0, 12).toUpperCase();
-      document.getElementById("hintLeft").textContent = "ESC: BACK";
+      const pTag = agent.provider === "antigravity" ? "AG" : (agent.provider === "claude_code" ? "CC" : "CLI");
+      document.getElementById("headerTitle").textContent = `${pTag} · ${agent.name.slice(0, 11)}`;
       const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/messages`, { headers: headers() });
       messages = await res.json();
       render();
@@ -289,8 +457,7 @@
 
     function goBack() {
       activeAgent = null;
-      document.getElementById("headerTitle").textContent = "AGENTS";
-      document.getElementById("hintLeft").textContent = "WHEEL: SCROLL";
+      document.getElementById("headerTitle").textContent = "R1 PILOT";
       render();
     }
 
@@ -302,10 +469,12 @@
           const card = document.createElement("div");
           card.className = "card" + (idx === selectedIndex ? " focused" : "");
           const dotClass = a.status === "running" ? "run" : (a.status === "needs_approval" ? "warn" : "ok");
+          const tagCls = a.provider === "antigravity" ? "ag" : "cc";
+          const tagTxt = a.provider === "antigravity" ? "ANTIGRAVITY" : (a.provider === "claude_code" ? "CLAUDE" : a.provider.toUpperCase());
           card.innerHTML = `
-            <div class="card-title"><span class="dot ${dotClass}"></span>${escapeHtml(a.name)}</div>
+            <div class="card-title"><span class="dot ${dotClass}"></span><span class="tag ${tagCls}">${tagTxt}</span>${escapeHtml(a.name)}</div>
             <div class="card-sub">${escapeHtml(a.subtitle)} · ${a.status.toUpperCase()}</div>
-            <div class="card-preview">${escapeHtml(a.last_message || "")}</div>
+            <div class="card-preview">${escapeHtml(a.active_command ? "▶ " + a.active_command : (a.last_message || ""))}</div>
           `;
           card.onclick = () => { selectedIndex = idx; openAgent(a); };
           el.appendChild(card);
@@ -314,7 +483,7 @@
         if (focused) focused.scrollIntoView({ block: "nearest" });
       } else {
         if (!messages.length) {
-          el.innerHTML = `<div class="card"><div class="card-sub">No messages yet. Hold PTT or send a prompt.</div></div>`;
+          el.innerHTML = `<div class="card"><div class="card-sub">No messages yet. Hold side PTT or send a prompt.</div></div>`;
         } else {
           messages.forEach(m => {
             const div = document.createElement("div");
@@ -332,12 +501,14 @@
     }
 
     function scrollWheel(delta) {
+      wheelOffset = (wheelOffset + delta * 6) % 18;
+      document.getElementById("wheel").style.backgroundPosition = `0 ${wheelOffset}px`;
       if (!activeAgent) {
         if (!agents.length) return;
         selectedIndex = Math.max(0, Math.min(agents.length - 1, selectedIndex + delta));
         render();
       } else {
-        document.getElementById("content").scrollTop += delta * 48;
+        document.getElementById("content").scrollTop += delta * 64;
       }
     }
 
@@ -361,18 +532,15 @@
         if (activeAgent) await openAgent(activeAgent);
       } finally {
         document.getElementById("connDot").className = "dot ok";
-        document.getElementById("connLabel").textContent = "4G·SYNC";
+        document.getElementById("connLabel").textContent = "WIFI·SYNC";
       }
     }
 
-    document.getElementById("wheel").addEventListener("wheel", e => {
-      e.preventDefault();
-      scrollWheel(e.deltaY > 0 ? 1 : -1);
-    });
-    document.getElementById("screen").addEventListener("wheel", e => {
-      e.preventDefault();
-      scrollWheel(e.deltaY > 0 ? 1 : -1);
-    });
+    document.getElementById("wheel").addEventListener("wheel", e => { e.preventDefault(); scrollWheel(e.deltaY > 0 ? 1 : -1); });
+    document.getElementById("screen").addEventListener("wheel", e => { e.preventDefault(); scrollWheel(e.deltaY > 0 ? 1 : -1); });
+    document.getElementById("backMini").onclick = goBack;
+    document.getElementById("camBtn").onclick = () => document.getElementById("camTurret").classList.toggle("flipped");
+    document.getElementById("eyeMini").onclick = () => document.getElementById("camTurret").classList.toggle("flipped");
     document.getElementById("sendBtn").onclick = () => {
       const inp = document.getElementById("quickText");
       sendPromptText(inp.value);
@@ -387,14 +555,21 @@
     });
 
     const pttBtn = document.getElementById("pttBtn");
+    const pttHint = document.getElementById("pttHint");
     const overlay = document.getElementById("pttOverlay");
-    pttBtn.onmousedown = () => { pttBtn.classList.add("pressed"); overlay.classList.add("active"); };
-    window.onmouseup = () => { pttBtn.classList.remove("pressed"); overlay.classList.remove("active"); };
+    const startPtt = () => { pttBtn.classList.add("pressed"); overlay.classList.add("active"); };
+    const endPtt = () => { pttBtn.classList.remove("pressed"); overlay.classList.remove("active"); };
+    pttBtn.onmousedown = startPtt;
+    pttHint.onmousedown = startPtt;
+    window.onmouseup = endPtt;
 
     loadAgents();
     const wsProto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${wsProto}://${location.host}/ws?token=${encodeURIComponent(TOKEN)}`);
-    ws.onmessage = () => loadAgents();
+    ws.onmessage = () => {
+      loadAgents();
+      if (activeAgent) openAgent(activeAgent);
+    };
   </script>
 </body>
 </html>

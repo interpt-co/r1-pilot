@@ -1,4 +1,8 @@
-# R1 Pilot
+<p align="center">
+  <img src="docs/r1-pilot-icon.svg" width="128" height="128" alt="R1 Pilot Rabbit R1 Icon" />
+</p>
+
+<h1 align="center">R1 Pilot</h1>
 
 Turn your **Rabbit R1** into a pocket-sized, all-day-battery remote control for **Claude Code**, **Google Antigravity**, and any other AI coding agent — over Wi-Fi or your R1's **4G LTE Nano-SIM** from anywhere.
 

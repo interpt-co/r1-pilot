@@ -41,16 +41,9 @@
       margin-bottom: 14px;
     }
     .brand-icon {
-      width: 30px;
-      height: 30px;
-      border-radius: 8px;
-      background: linear-gradient(145deg, #ff6420, var(--orange));
-      display: grid;
-      place-items: center;
-      font-weight: 900;
-      font-size: 13px;
-      color: #fff;
-      box-shadow: 0 4px 12px rgba(255, 77, 0, 0.35);
+      width: 34px;
+      height: 34px;
+      flex-shrink: 0;
     }
     .brand-text b { display: block; font-size: 13px; letter-spacing: 0.5px; }
     .brand-text span { font-size: 10px; color: var(--muted); }
@@ -240,7 +233,18 @@
     <!-- SIDEBAR -->
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-icon">R1</div>
+        <svg class="brand-icon" viewBox="0 0 108 108" xmlns="http://www.w3.org/2000/svg" aria-label="Rabbit R1">
+          <rect x="95" y="29" width="7" height="24" rx="2.5" fill="#E34300"/>
+          <rect x="10" y="10" width="88" height="88" rx="16" fill="#FE5000"/>
+          <rect x="17" y="18" width="45" height="72" rx="6" fill="#0B0C0F"/>
+          <rect x="21" y="29" width="37" height="19" rx="3" fill="#181B24" stroke="#FE5000" stroke-width="1.6"/>
+          <rect x="68" y="18" width="22" height="22" rx="4.5" fill="#14161C"/>
+          <circle cx="79" cy="29" r="6" fill="#090B10" stroke="#38BDF8" stroke-width="1"/>
+          <rect x="71" y="45" width="16" height="26" rx="8" fill="#B33200"/>
+          <rect x="73" y="47" width="12" height="22" rx="6" fill="#F4F3EE"/>
+          <circle cx="72" cy="79" r="1.7" fill="#7D2400"/><circle cx="79" cy="79" r="1.7" fill="#7D2400"/><circle cx="86" cy="79" r="1.7" fill="#7D2400"/>
+          <circle cx="72" cy="86" r="1.7" fill="#7D2400"/><circle cx="79" cy="86" r="1.7" fill="#7D2400"/><circle cx="86" cy="86" r="1.7" fill="#7D2400"/>
+        </svg>
         <div class="brand-text">
           <b>R1 PILOT</b>
           <span>Agent Bridge</span>

@@ -107,7 +107,7 @@ def test_websocket_and_simulator() -> None:
     client, token = _make_client()
     sim = client.get("/simulator")
     assert sim.status_code == 200
-    assert "R1 Pilot Simulator" in sim.text
+    assert "Hardware Simulator" in sim.text
 
     with client.websocket_connect(f"/ws?token={token}") as ws:
         hello = json.loads(ws.receive_text())
