@@ -1633,10 +1633,24 @@ class MainActivity : AppCompatActivity() {
             }
         } else null
 
+        var scanTick = 0
+        val onScanTick: (() -> Unit)? = if (purpose == CameraPurpose.QR_PAIR) {
+            {
+                scanTick++
+                val dots = ".".repeat((scanTick % 3) + 1)
+                if (screenMode == ScreenMode.CAMERA && cameraPurpose == CameraPurpose.QR_PAIR &&
+                    !txtCameraBanner.text.toString().contains("HANDSHAKE")
+                ) {
+                    txtCameraBanner.text = "SCANNING QR$dots"
+                }
+            }
+        } else null
+
         cameraController.startPreview(
             textureView = cameraTexture,
             angle = CameraMotorController.ANGLE_REAR,
             qrCallback = qrHandler,
+            onScanTick = onScanTick,
         )
 
         if (purpose == CameraPurpose.LIVE_WEBCAM) {

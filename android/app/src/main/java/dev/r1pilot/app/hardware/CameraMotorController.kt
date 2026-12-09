@@ -11,18 +11,22 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.view.Surface
 import android.view.TextureView
+import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
-import com.google.zxing.MultiFormatReader
+import com.google.zxing.DecodeHintType
 import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
  * Controls the Rabbit R1's rotating camera eye (MS35774 stepper motor + Camera2 preview)
- * and provides offline ZXing QR scanning + JPEG photo capture with zero Google Play Services.
+ * and provides high-reliability offline ZXing QR scanning + JPEG photo capture with zero GMS.
  */
 class CameraMotorController(private val context: Context) {
 
@@ -35,13 +39,65 @@ class CameraMotorController(private val context: Context) {
 
     private var currentAngle: Int = ANGLE_STOWED
     fun getAngle(): Int = currentAngle
+
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var activeTextureView: TextureView? = null
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private var bgThread: HandlerThread? = null
     private var bgHandler: Handler? = null
+
+    @Volatile
     private var qrRunning = false
-    private val qrReader = MultiFormatReader()
+    @Volatile
+    private var qrCallbackRef: ((String) -> Unit)? = null
+    @Volatile
+    private var qrTickCallbackRef: (() -> Unit)? = null
+    @Volatile
+    private var qrBusy = false
+
+    private val qrReader = QRCodeReader()
+    private val qrHints: Map<DecodeHintType, Any> = mapOf(
+        DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+        DecodeHintType.TRY_HARDER to java.lang.Boolean.TRUE,
+        DecodeHintType.CHARACTER_SET to "UTF-8",
+    )
+
+    private val qrLoopRunnable = object : Runnable {
+        override fun run() {
+            if (!qrRunning) return
+            val tv = activeTextureView ?: return
+            if (!qrBusy && tv.isAvailable && tv.width > 0 && tv.height > 0) {
+                // Capture TextureView bitmap safely on the UI thread, then decode on bgHandler
+                val rawBmp = runCatching { tv.getBitmap(640, 640) }.getOrNull()
+                if (rawBmp != null) {
+                    qrBusy = true
+                    qrTickCallbackRef?.invoke()
+                    val handler = bgHandler
+                    if (handler != null) {
+                        handler.post {
+                            try {
+                                val decoded = decodeQrFromBitmap(rawBmp)
+                                if (decoded != null && qrRunning) {
+                                    qrRunning = false
+                                    qrCallbackRef?.invoke(decoded)
+                                }
+                            } finally {
+                                rawBmp.recycle()
+                                qrBusy = false
+                            }
+                        }
+                    } else {
+                        rawBmp.recycle()
+                        qrBusy = false
+                    }
+                }
+            }
+            if (qrRunning) {
+                mainHandler.postDelayed(this, 320L)
+            }
+        }
+    }
 
     fun rotateMotor(angle: Int) {
         currentAngle = angle
@@ -53,10 +109,8 @@ class CameraMotorController(private val context: Context) {
                     node.writeText(angle.toString())
                     return@Thread
                 }
-                // Fallback via su if running on rooted minimal AOSP/LineageOS
                 Runtime.getRuntime().exec(arrayOf("su", "-c", "echo $angle > $MOTOR_SYSFS"))
             } catch (_: Exception) {
-                // Non-fatal on emulators or non-rooted generic devices
             }
         }.start()
     }
@@ -67,8 +121,6 @@ class CameraMotorController(private val context: Context) {
         val cx = tv.width / 2f
         val cy = tv.height / 2f
         if (currentAngle == ANGLE_FRONT) {
-            // Single physical sensor flips 180° when motor swivels to front-facing (0°);
-            // rotate 180° + mirror horizontally for upright natural selfie preview.
             matrix.postRotate(180f, cx, cy)
             matrix.postScale(-1f, 1f, cx, cy)
         }
@@ -86,16 +138,46 @@ class CameraMotorController(private val context: Context) {
         rotateMotor(ANGLE_STOWED)
     }
 
+    /** Switch QR scanning on/off without tearing down the live Camera2 session (prevents MTK HAL races). */
+    fun setQrScanning(
+        qrCallback: ((String) -> Unit)?,
+        onScanTick: (() -> Unit)? = null,
+    ) {
+        mainHandler.removeCallbacks(qrLoopRunnable)
+        qrCallbackRef = qrCallback
+        qrTickCallbackRef = onScanTick
+        if (qrCallback != null) {
+            qrRunning = true
+            mainHandler.postDelayed(qrLoopRunnable, 350L)
+        } else {
+            qrRunning = false
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun startPreview(
         textureView: TextureView,
         angle: Int = ANGLE_REAR,
         qrCallback: ((String) -> Unit)? = null,
+        onScanTick: (() -> Unit)? = null,
     ) {
+        activeTextureView = textureView
+        if (currentAngle != angle) {
+            rotateMotor(angle)
+        } else {
+            textureView.post { applyOrientationTransform(textureView) }
+        }
+
+        // Reuse already-open camera session seamlessly when switching PHOTO <-> WEBCAM <-> QR!
+        if (cameraDevice != null && captureSession != null && textureView.isAvailable) {
+            setQrScanning(qrCallback, onScanTick)
+            return
+        }
+
         stopPreview(stowCamera = false)
         activeTextureView = textureView
-        rotateMotor(angle)
-        textureView.post { applyOrientationTransform(textureView) }
+        qrCallbackRef = qrCallback
+        qrTickCallbackRef = onScanTick
 
         bgThread = HandlerThread("R1CamThread").also { it.start() }
         bgHandler = Handler(bgThread!!.looper)
@@ -110,7 +192,7 @@ class CameraMotorController(private val context: Context) {
                         object : CameraDevice.StateCallback() {
                             override fun onOpened(camera: CameraDevice) {
                                 cameraDevice = camera
-                                beginPreviewSession(camera, textureView, qrCallback)
+                                beginPreviewSession(camera, textureView)
                             }
 
                             override fun onDisconnected(camera: CameraDevice) {
@@ -131,7 +213,8 @@ class CameraMotorController(private val context: Context) {
         }
 
         if (textureView.isAvailable) {
-            openNow()
+            // Brief 120ms guard if a previous close just ran on MTK HAL
+            mainHandler.postDelayed({ openNow() }, 120L)
         } else {
             textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
@@ -148,14 +231,14 @@ class CameraMotorController(private val context: Context) {
     private fun beginPreviewSession(
         camera: CameraDevice,
         textureView: TextureView,
-        qrCallback: ((String) -> Unit)?,
     ) {
         val surfaceTexture = textureView.surfaceTexture ?: return
-        surfaceTexture.setDefaultBufferSize(640, 480)
+        surfaceTexture.setDefaultBufferSize(960, 720)
         val surface = Surface(surfaceTexture)
         val reqBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
             addTarget(surface)
             set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
         }
         try {
             camera.createCaptureSession(
@@ -165,8 +248,9 @@ class CameraMotorController(private val context: Context) {
                         captureSession = session
                         try {
                             session.setRepeatingRequest(reqBuilder.build(), null, bgHandler)
-                            if (qrCallback != null) {
-                                startQrLoop(textureView, qrCallback)
+                            if (qrCallbackRef != null) {
+                                qrRunning = true
+                                mainHandler.postDelayed(qrLoopRunnable, 350L)
                             }
                         } catch (_: Exception) {
                         }
@@ -180,40 +264,27 @@ class CameraMotorController(private val context: Context) {
         }
     }
 
-    private fun startQrLoop(textureView: TextureView, onDecoded: (String) -> Unit) {
-        qrRunning = true
-        val handler = bgHandler ?: return
-        val task = object : Runnable {
-            override fun run() {
-                if (!qrRunning) return
-                val bmp = textureView.bitmap
-                if (bmp != null) {
-                    val decoded = decodeQrFromBitmap(bmp)
-                    bmp.recycle()
-                    if (decoded != null) {
-                        qrRunning = false
-                        onDecoded(decoded)
-                        return
-                    }
-                }
-                handler.postDelayed(this, 450L)
-            }
-        }
-        handler.postDelayed(task, 500L)
-    }
-
     private fun decodeQrFromBitmap(bitmap: Bitmap): String? {
-        return try {
-            val w = bitmap.width
-            val h = bitmap.height
-            val pixels = IntArray(w * h)
-            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-            val source = RGBLuminanceSource(w, h, pixels)
-            val binary = BinaryBitmap(HybridBinarizer(source))
-            qrReader.decode(binary).text
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return null
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val source = RGBLuminanceSource(w, h, pixels)
+
+        // 1. Try HybridBinarizer (best for uneven lighting / screens)
+        try {
+            qrReader.reset()
+            return qrReader.decode(BinaryBitmap(HybridBinarizer(source)), qrHints).text
         } catch (_: Exception) {
-            null
         }
+        // 2. Fallback: GlobalHistogramBinarizer (often succeeds on high-contrast backlit displays)
+        try {
+            qrReader.reset()
+            return qrReader.decode(BinaryBitmap(GlobalHistogramBinarizer(source)), qrHints).text
+        } catch (_: Exception) {
+        }
+        return null
     }
 
     fun captureSnapshotJpeg(textureView: TextureView): ByteArray? {
@@ -233,8 +304,11 @@ class CameraMotorController(private val context: Context) {
     }
 
     fun stopPreview(stowCamera: Boolean = true) {
-        activeTextureView = null
+        mainHandler.removeCallbacks(qrLoopRunnable)
         qrRunning = false
+        qrCallbackRef = null
+        qrTickCallbackRef = null
+        activeTextureView = null
         try {
             captureSession?.close()
         } catch (_: Exception) {

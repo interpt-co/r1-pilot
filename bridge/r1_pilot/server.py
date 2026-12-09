@@ -122,7 +122,15 @@ class WebcamModeBody(BaseModel):
 
 
 def _render_qr_svg(data_str: str) -> str:
-    img = qrcode.make(data_str, image_factory=qrcode.image.svg.SvgPathImage, box_size=10, border=2)
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_L,
+        box_size=10,
+        border=4,
+    )
+    qr.add_data(data_str)
+    qr.make(fit=True)
+    img = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
     buf = io.BytesIO()
     img.save(buf)
     return buf.getvalue().decode("utf-8")
