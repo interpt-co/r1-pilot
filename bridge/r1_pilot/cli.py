@@ -159,6 +159,35 @@ def cmd_install_sidecar(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_webcam(args: argparse.Namespace) -> int:
+    import httpx
+
+    cfg, _ = load_or_create_config()
+    base = f"http://127.0.0.1:{cfg.port}"
+    try:
+        if args.action == "snap":
+            resp = httpx.post(f"{base}/api/webcam/snap", timeout=8.0)
+        else:
+            resp = httpx.get(f"{base}/api/webcam/status", timeout=4.0)
+        if resp.status_code >= 400:
+            print(resp.text, file=sys.stderr)
+            return 1
+        data = resp.json()
+        if args.json:
+            print(json.dumps(data, indent=2))
+        elif args.action == "snap":
+            print(data.get("path", ""))
+        else:
+            state = "LIVE" if data.get("active") else "OFFLINE"
+            print(f"R1 Webcam: {state} (frames={data.get('frame_count', 0)}, age_ms={data.get('age_ms')})")
+            if data.get("has_frame"):
+                print(f"Latest JPEG: {data.get('path')}")
+        return 0
+    except Exception as exc:
+        print(f"Could not reach local R1 Pilot bridge at {base}: {exc}", file=sys.stderr)
+        return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="r1-pilot",
@@ -212,6 +241,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_inst_sc = sub.add_parser("install-sidecar", help="Install & enable the official Antigravity sidecar")
     p_inst_sc.set_defaults(func=cmd_install_sidecar)
+
+    p_cam = sub.add_parser("webcam", help="Check R1 live webcam status or pull a fresh JPEG frame for an agent")
+    p_cam.add_argument("action", choices=["status", "snap"], nargs="?", default="snap")
+    p_cam.add_argument("--json", action="store_true")
+    p_cam.set_defaults(func=cmd_webcam)
 
     return parser
 

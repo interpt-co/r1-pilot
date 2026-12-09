@@ -204,3 +204,29 @@ def test_encrypted_vault_v2_qr_pairing_and_revocation(tmp_path: Path) -> None:
     assert rev.status_code == 200
     assert client.get("/api/agents", headers={"Authorization": f"Bearer {device_token}"}).status_code == 401
 
+
+def test_webcam_mode_frame_upload_and_pull() -> None:
+    client, token = _make_client()
+    headers = {"Authorization": f"Bearer {token}"}
+    fake_jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIFtest-r1-webcam-frame\xff\xd9"
+
+    up = client.post(
+        "/api/webcam/frame",
+        headers=headers,
+        files={"frame": ("frame.jpg", fake_jpeg, "image/jpeg")},
+        data={"angle": "180", "width": "640", "height": "480"},
+    )
+    assert up.status_code == 200
+    body = up.json()
+    assert body["active"] is True
+    assert body["frame_count"] >= 1
+    assert body["angle"] == 180
+
+    st = client.get("/api/webcam/status", headers=headers)
+    assert st.status_code == 200
+    assert st.json()["has_frame"] is True
+
+    jpg = client.get("/api/webcam/latest.jpg", headers=headers)
+    assert jpg.status_code == 200
+    assert jpg.content == fake_jpeg
+

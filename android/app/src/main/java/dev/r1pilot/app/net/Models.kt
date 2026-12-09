@@ -37,6 +37,31 @@ data class AgentSummary(
     val activeCommand: String?,
     val recentTools: List<ToolActivity>,
     val pendingApproval: PendingApproval?,
+    val machineId: String = "local",
+    val machineName: String = "Local",
+    val sourceProfileId: String = "",
+)
+
+data class MachineMenuItem(
+    val id: String,
+    val profileId: String,
+    val name: String,
+    val subtitle: String,
+    val online: Boolean,
+    val runningCount: Int,
+    val totalSessions: Int,
+    val providers: List<String>,
+)
+
+data class ProviderMenuItem(
+    val machineId: String,
+    val machineName: String,
+    val provider: String,
+    val displayName: String,
+    val accentColor: Int,
+    val runningCount: Int,
+    val totalSessions: Int,
+    val preview: String,
 )
 
 data class AgentMessage(
@@ -111,6 +136,13 @@ object ProtocolParser {
                     )
                 }
             }
+            val meta = o.optJSONObject("metadata")
+            val mId = meta?.optString("machine_id", "")?.ifBlank { null }
+                ?: meta?.optString("peer_id", "")?.ifBlank { null }
+                ?: "local"
+            val mName = meta?.optString("machine_name", "")?.ifBlank { null }
+                ?: meta?.optString("peer_name", "")?.ifBlank { null }
+                ?: "Local"
             out.add(
                 AgentSummary(
                     id = o.optString("id"),
@@ -122,6 +154,8 @@ object ProtocolParser {
                     activeCommand = o.optNullableString("active_command"),
                     recentTools = recentTools,
                     pendingApproval = approval,
+                    machineId = mId,
+                    machineName = mName,
                 )
             )
         }

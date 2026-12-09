@@ -52,7 +52,7 @@ class PeerBridgeAdapter(AgentAdapter):
         url = f"{peer.url.rstrip('/')}/api/agents"
         headers = {"Authorization": f"Bearer {peer.token}"}
         try:
-            async with httpx.AsyncClient(timeout=4.0) as client:
+            async with httpx.AsyncClient(timeout=6.0) as client:
                 resp = await client.get(url, headers=headers)
                 resp.raise_for_status()
                 raw_list = resp.json()
@@ -71,8 +71,41 @@ class PeerBridgeAdapter(AgentAdapter):
             summary.subtitle = f"[{peer.name.upper()}] {summary.subtitle}".strip()
             summary.metadata["peer_id"] = peer.id
             summary.metadata["peer_name"] = peer.name
+            summary.metadata["machine_id"] = peer.id
+            summary.metadata["machine_name"] = peer.name
             out.append(summary)
         return out
+
+    @staticmethod
+    async def probe_peer(url: str, token: str) -> dict[str, object]:
+        base = url.strip().rstrip("/")
+        if not base.startswith(("http://", "https://")):
+            return {"reachable": False, "error": "URL must start with http:// or https://"}
+        headers = {"Authorization": f"Bearer {token.strip()}"}
+        try:
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                resp = await client.get(f"{base}/api/agents", headers=headers)
+                if resp.status_code == 401:
+                    return {"reachable": False, "error": "HTTP 401: Token rejected by remote bridge"}
+                resp.raise_for_status()
+                agents = resp.json()
+                return {
+                    "reachable": True,
+                    "agent_count": len(agents) if isinstance(agents, list) else 0,
+                    "error": None,
+                }
+        except httpx.ConnectTimeout:
+            return {
+                "reachable": False,
+                "error": "Connection timed out — enable 4G LTE Tunnel on the remote machine or allow TCP 8765 in its firewall (ufw/firewalld).",
+            }
+        except httpx.ConnectError as exc:
+            return {
+                "reachable": False,
+                "error": f"Connection refused/unreachable ({exc}) — check that r1-pilot is running and TCP 8765 is open (or use 4G LTE Tunnel HTTPS URL).",
+            }
+        except Exception as exc:
+            return {"reachable": False, "error": str(exc)}
 
     async def list_agents(self) -> list[AgentSummary]:
         if not self._peers:

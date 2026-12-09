@@ -175,6 +175,9 @@ class AgentRegistry:
                 logger.warning("Adapter list_agents error: %s", res)
                 continue
             for item in res:
+                if "machine_name" not in item.metadata:
+                    item.metadata["machine_id"] = "local"
+                    item.metadata["machine_name"] = self.config.device_name
                 if item.id in approvals_by_agent:
                     item.status = AgentStatus.NEEDS_APPROVAL
                     item.pending_approval = approvals_by_agent[item.id]

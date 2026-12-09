@@ -273,6 +273,10 @@
         <span>Remote Machines</span>
         <span class="nav-pill" id="navPeerCount">0</span>
       </div>
+      <div class="nav-item" data-tab="webcam">
+        <span>R1 Webcam</span>
+        <span class="nav-pill" id="navWebcamState">OFF</span>
+      </div>
       <div class="nav-item" data-tab="sim">
         <span>R1 Simulator</span>
         <span class="nav-pill">240p</span>
@@ -394,16 +398,48 @@
               <div class="field"><input id="peerUrl" type="text" placeholder="http://100.x.y.z:8765 or https://..." /></div>
               <div class="field"><input id="peerToken" type="password" placeholder="Remote bridge auth token" autocomplete="off" /></div>
               <button class="btn" id="addPeerBtn" style="width:100%;">Add Remote Machine</button>
+              <div id="peerProbeMsg" class="hint" style="margin-top:8px;"></div>
             </div>
             <div class="card">
               <h2>Linked Remote Machines</h2>
-              <p class="hint">Sessions from these hosts appear on your R1 tagged with their host label.</p>
+              <p class="hint">Sessions from these hosts appear on your R1 grouped by machine. Tip: On Linux, enable <b>4G LTE Tunnel</b> (or allow TCP 8765 in ufw) so your R1 can reach it from anywhere over 4G.</p>
               <div id="peersList" style="font-size:11px;color:var(--muted);">No remote hosts linked yet.</div>
             </div>
           </div>
         </section>
 
-        <!-- TAB 5: SIMULATOR -->
+        <!-- TAB 5: LIVE R1 WEBCAM -->
+        <section class="tab-pane" id="tab-webcam">
+          <div class="grid-2">
+            <div class="card">
+              <h2>Live Rabbit R1 Camera Feed</h2>
+              <p class="hint">
+                Tap <b>CAMERA → LIVE WEBCAM</b> on your Rabbit R1 to stream live frames over Wi-Fi or 4G LTE.
+              </p>
+              <div style="background:#08090c;border:1px solid var(--border);border-radius:10px;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;overflow:hidden;margin-bottom:10px;">
+                <img id="webcamImg" alt="R1 Live Webcam" style="max-width:100%;max-height:100%;display:none;" />
+                <span id="webcamPlaceholder" style="font-size:11px;color:var(--muted);">Webcam offline — tap CAMERA → LIVE WEBCAM on R1</span>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <button class="btn" id="webcamSnapBtn">Snap Fresh Frame</button>
+                <span id="webcamMeta" class="hint" style="margin:0;"></span>
+              </div>
+            </div>
+            <div class="card">
+              <h2>Real-Time Agent Vision</h2>
+              <p class="hint">
+                Any AI agent (Antigravity, Claude Code, Gemini CLI) can pull a fresh frame from your Rabbit R1 on demand to debug hardware, screens, or environments in real time:
+              </p>
+              <div style="background:#0c0e14;border:1px solid var(--border);border-radius:8px;padding:10px;font-size:11px;line-height:1.7;">
+                <div><code>r1-pilot webcam snap</code></div>
+                <div style="color:var(--muted);margin-top:6px;">Latest JPEG path:</div>
+                <div><code id="webcamPath">~/.config/r1-pilot/webcam/latest.jpg</code></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 6: SIMULATOR -->
         <section class="tab-pane" id="tab-sim">
           <iframe class="sim-frame" id="simFrame" src="about:blank"></iframe>
         </section>
@@ -413,7 +449,7 @@
 
   <script>
     const KEY_FIELDS = ["grok_api_key", "groq_api_key", "openai_api_key", "anthropic_api_key", "gemini_api_key"];
-    const TITLES = { overview: "Live Agents", pair: "Pair Rabbit R1", vault: "API Key Vault", peers: "Remote Machines", sim: "R1 Hardware Simulator" };
+    const TITLES = { overview: "Live Agents", pair: "Pair Rabbit R1", vault: "API Key Vault", peers: "Remote Machines", webcam: "R1 Live Webcam", sim: "R1 Hardware Simulator" };
     let timerHandle = null;
     let tunnelActive = false;
 
@@ -520,6 +556,22 @@
         }
       }
 
+      // Webcam status
+      const wc = data.webcam || {};
+      const wcPill = document.getElementById("navWebcamState");
+      if (wcPill) wcPill.textContent = wc.active ? "LIVE" : "OFF";
+      const wcPath = document.getElementById("webcamPath");
+      if (wcPath && wc.path) wcPath.textContent = wc.path;
+      const wcImg = document.getElementById("webcamImg");
+      const wcPh = document.getElementById("webcamPlaceholder");
+      const wcMeta = document.getElementById("webcamMeta");
+      if (wc.has_frame && wcImg) {
+        wcImg.src = `/api/webcam/latest.jpg?t=${Date.now()}`;
+        wcImg.style.display = "block";
+        if (wcPh) wcPh.style.display = "none";
+        if (wcMeta) wcMeta.textContent = `${wc.active ? "LIVE" : "Last frame"} · #${wc.frame_count} · ${wc.angle}°`;
+      }
+
       // Remote peers
       const peers = data.peers || [];
       document.getElementById("navPeerCount").textContent = String(peers.length);
@@ -593,17 +645,49 @@
       }, 1000);
     };
 
+    document.getElementById("webcamSnapBtn").onclick = async () => {
+      const btn = document.getElementById("webcamSnapBtn");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/webcam/snap", { method: "POST" });
+        const meta = document.getElementById("webcamMeta");
+        if (res.ok) {
+          const st = await res.json();
+          const wcImg = document.getElementById("webcamImg");
+          wcImg.src = `/api/webcam/latest.jpg?t=${Date.now()}`;
+          wcImg.style.display = "block";
+          document.getElementById("webcamPlaceholder").style.display = "none";
+          meta.textContent = `Fresh frame #${st.frame_count} (${st.angle}°)`;
+        } else {
+          meta.textContent = "R1 not in Live Webcam mode yet.";
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
     document.getElementById("addPeerBtn").onclick = async () => {
       const name = document.getElementById("peerName").value.trim() || "Linux";
       const url = document.getElementById("peerUrl").value.trim();
       const token = document.getElementById("peerToken").value.trim();
       if (!url || !token) return;
+      const msgEl = document.getElementById("peerProbeMsg");
+      msgEl.textContent = "Testing connection...";
       const res = await fetch("/api/setup/peers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, url, token }),
       });
       if (res.ok) {
+        const data = await res.json();
+        const probe = data.probe || {};
+        if (probe.reachable) {
+          msgEl.style.color = "var(--ok)";
+          msgEl.textContent = `Connected! Discovered ${probe.agent_count} sessions.`;
+        } else {
+          msgEl.style.color = "var(--danger)";
+          msgEl.textContent = `Saved, but unreachable: ${probe.error || "check firewall / 4G tunnel"}`;
+        }
         document.getElementById("peerName").value = "";
         document.getElementById("peerUrl").value = "";
         document.getElementById("peerToken").value = "";

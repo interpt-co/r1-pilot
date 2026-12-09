@@ -53,6 +53,7 @@ from .tunnel import (
 )
 from .vault import SecretVault
 from .voice import VoiceEngine
+from .webcam import WebcamHub
 
 logger = logging.getLogger("r1_pilot.server")
 
@@ -142,11 +143,13 @@ def create_app(
     registry = AgentRegistry(config)
     voice = VoiceEngine(config.voice, vault=secret_vault)
     audio_cache = AudioCache()
+    webcam = WebcamHub()
 
     app.state.config = config
     app.state.vault = secret_vault
     app.state.registry = registry
     app.state.voice = voice
+    app.state.webcam = webcam
     app.state.active_tunnel_url = active_tunnel_url
     app.state.managed_tunnel = None
 
@@ -224,6 +227,7 @@ def create_app(
             "stt": voice.available_stt(),
             "tts": voice.available_tts(),
             "adapters": await registry.adapter_status(),
+            "webcam": webcam.status(),
         }
 
     @app.post("/api/setup/tunnel/start")
@@ -252,6 +256,7 @@ def create_app(
         body: AddPeerBridgeBody,
         _: None = Depends(require_localhost),
     ) -> dict[str, Any]:
+        probe = await registry.peer_adapter.probe_peer(body.url, body.token)
         peer_id = f"peer-{uuid.uuid4().hex[:6]}"
         peer = PeerBridgeConfig(
             id=peer_id,
@@ -264,6 +269,7 @@ def create_app(
         save_config(config)
         return {
             "ok": True,
+            "probe": probe,
             "peers": [{"id": p.id, "name": p.name, "url": p.url} for p in config.peer_bridges],
         }
 
@@ -566,6 +572,71 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"Peer media error: {exc}") from exc
+
+    # --- Rabbit R1 Live Webcam Mode (pull frames from R1 for real-time agent debugging) ---
+
+    async def verify_localhost_or_auth(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        token: str | None = Query(default=None),
+    ) -> None:
+        host = request.client.host if request.client else ""
+        forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for")
+        if host in ("127.0.0.1", "::1", "localhost") and not forwarded:
+            return
+        verify_auth(authorization=authorization, token=token)
+
+    @app.post("/api/webcam/frame")
+    async def upload_webcam_frame(
+        frame: UploadFile = File(...),
+        angle: int = Form(default=180),
+        width: int = Form(default=640),
+        height: int = Form(default=480),
+        _: None = Depends(verify_auth),
+    ) -> dict[str, Any]:
+        jpeg_bytes = await frame.read()
+        if not jpeg_bytes:
+            raise HTTPException(status_code=400, detail="Empty frame")
+        return webcam.push_frame(jpeg_bytes, angle=angle, width=width, height=height)
+
+    @app.get("/api/webcam/status")
+    async def webcam_status(_: None = Depends(verify_localhost_or_auth)) -> dict[str, Any]:
+        return webcam.status()
+
+    @app.get("/api/webcam/latest.jpg")
+    async def webcam_latest_jpg(_: None = Depends(verify_localhost_or_auth)) -> Response:
+        data, st = webcam.latest_frame()
+        if not data:
+            raise HTTPException(
+                status_code=404,
+                detail="No R1 webcam frame yet. Open CAMERA -> LIVE WEBCAM on your Rabbit R1.",
+            )
+        return Response(
+            content=data,
+            media_type="image/jpeg",
+            headers={
+                "Cache-Control": "no-store",
+                "X-R1-Frame-Age-Ms": str(st.get("age_ms") or 0),
+                "X-R1-Camera-Angle": str(st.get("angle") or 180),
+            },
+        )
+
+    @app.post("/api/webcam/snap")
+    async def webcam_snap(
+        timeout: float = Query(default=3.5, ge=0.5, le=10.0),
+        _: None = Depends(verify_localhost_or_auth),
+    ) -> dict[str, Any]:
+        """Ask the connected Rabbit R1 over WebSocket to capture a fresh frame immediately."""
+        registry.broadcast(BridgeEvent(type="webcam_capture", payload={"reason": "agent_snap"}))
+        fresh = await webcam.wait_for_fresh_frame(timeout=timeout)
+        st = webcam.status()
+        st["fresh"] = fresh
+        if not st["has_frame"]:
+            raise HTTPException(
+                status_code=503,
+                detail="Rabbit R1 webcam is not streaming. Tap CAMERA -> LIVE WEBCAM on your R1.",
+            )
+        return st
 
     @app.websocket("/ws")
     async def websocket_events(ws: WebSocket, token: str | None = Query(default=None)) -> None:

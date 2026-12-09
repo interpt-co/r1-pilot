@@ -2,8 +2,12 @@ package dev.r1pilot.app.net
 
 import android.os.Build
 import android.util.Base64
+import dev.r1pilot.app.data.MachineProfile
 import dev.r1pilot.app.data.SettingsStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -17,28 +21,36 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+data class FleetSnapshot(
+    val machines: List<MachineMenuItem>,
+    val agents: List<AgentSummary>,
+)
+
 /**
- * Battery-aware HTTP + WebSocket client for R1 Pilot Bridge.
+ * Multi-machine, battery-aware HTTP + WebSocket client for R1 Pilot Bridge.
  *
- * Key battery design for Rabbit R1 (1,000 mAh + 4G LTE):
- * - No polling timers while idle.
+ * - Supports multiple directly-paired machines (e.g. Mac + Linux over 4G Cloudflare Tunnel / Tailscale / LAN)
+ *   as well as federated peer bridges.
  * - Cleanly closes the WebSocket when the screen sleeps in ULTRA power mode so the LTE modem
  *   returns to RRC_IDLE (~8 mA instead of ~180 mA RRC_CONNECTED tail drain).
- * - Automatically fails over between Primary (4G LTE / Tailscale / Tunnel) and Fallback LAN URL.
+ * - Automatically fails over between Primary (4G LTE / HTTPS Tunnel) and Fallback LAN URL per machine.
  */
 class BridgeClient(private val store: SettingsStore) {
 
-    @Volatile
-    private var activeBaseUrl: String? = null
+    private val activeBaseUrlByMachine = ConcurrentHashMap<String, String>()
 
     @Volatile
     private var webSocket: WebSocket? = null
+
+    @Volatile
+    private var webSocketMachineId: String? = null
 
     private var client: OkHttpClient = buildHttpClient(store.powerProfile.pingSeconds)
 
@@ -55,28 +67,39 @@ class BridgeClient(private val store: SettingsStore) {
             .build()
     }
 
-    private fun candidateUrls(): List<String> {
+    private fun resolveMachine(profileId: String? = null): MachineProfile {
+        if (!profileId.isNullOrBlank()) {
+            store.getMachineById(profileId)?.let { return it }
+        }
+        return store.getActiveMachine() ?: throw IOException("Bridge not paired")
+    }
+
+    private fun candidateUrls(machine: MachineProfile): List<String> {
         val urls = mutableListOf<String>()
-        activeBaseUrl?.takeIf { it.isNotBlank() }?.let { urls.add(it) }
-        store.primaryUrl.takeIf { it.isNotBlank() && !urls.contains(it) }?.let { urls.add(it) }
-        store.fallbackUrl.takeIf { it.isNotBlank() && !urls.contains(it) }?.let { urls.add(it) }
+        activeBaseUrlByMachine[machine.id]?.takeIf { it.isNotBlank() }?.let { urls.add(it) }
+        machine.primaryUrl.takeIf { it.isNotBlank() && !urls.contains(it) }?.let { urls.add(it) }
+        machine.fallbackUrl.takeIf { it.isNotBlank() && !urls.contains(it) }?.let { urls.add(it) }
         return urls
     }
 
-    private fun authRequestBuilder(url: String): Request.Builder {
+    private fun authRequestBuilder(url: String, token: String): Request.Builder {
         return Request.Builder()
             .url(url)
-            .header("Authorization", "Bearer ${store.authToken}")
+            .header("Authorization", "Bearer $token")
     }
 
     private class ServerHttpException(val code: Int, message: String) : IOException(message)
 
-    private fun executeWithFailover(path: String, builderTransform: (Request.Builder) -> Request.Builder): String {
-        val candidates = candidateUrls()
+    private fun executeWithFailover(
+        path: String,
+        machine: MachineProfile,
+        builderTransform: (Request.Builder) -> Request.Builder,
+    ): String {
+        val candidates = candidateUrls(machine)
         if (candidates.isEmpty()) throw IOException("Bridge not paired")
         var lastError: Exception? = null
         for (base in candidates) {
-            val req = builderTransform(authRequestBuilder("$base$path")).build()
+            val req = builderTransform(authRequestBuilder("$base$path", machine.authToken)).build()
             try {
                 client.newCall(req).execute().use { resp ->
                     val bodyStr = resp.body?.string().orEmpty()
@@ -91,86 +114,192 @@ class BridgeClient(private val store: SettingsStore) {
                             .ifBlank { bodyStr.take(120) }
                         throw ServerHttpException(resp.code, "HTTP ${resp.code}: $detail")
                     }
-                    activeBaseUrl = base
+                    activeBaseUrlByMachine[machine.id] = base
                     return bodyStr
                 }
             } catch (e: ServerHttpException) {
-                // Real application error from our bridge: surface it directly without trying dead URLs
                 throw e
             } catch (e: Exception) {
                 lastError = e
             }
         }
-        throw lastError ?: IOException("Failed to contact bridge")
+        throw lastError ?: IOException("Bridge unreachable")
     }
 
-    suspend fun fetchAgents(): List<AgentSummary> = withContext(Dispatchers.IO) {
-        val raw = executeWithFailover("/api/agents") { it.get() }
-        ProtocolParser.parseAgents(raw)
+    suspend fun fetchAgents(profileId: String? = null): List<AgentSummary> = withContext(Dispatchers.IO) {
+        val machine = resolveMachine(profileId)
+        val raw = executeWithFailover("/api/agents", machine) { it.get() }
+        ProtocolParser.parseAgents(raw).map { a ->
+            val isPeer = a.id.startsWith("peer:")
+            a.copy(
+                machineId = if (isPeer) "${machine.id}::${a.machineId}" else machine.id,
+                machineName = if (isPeer) a.machineName else machine.name,
+                sourceProfileId = machine.id,
+            )
+        }
     }
 
-    suspend fun fetchMessages(agentId: String, limit: Int = 25): List<AgentMessage> = withContext(Dispatchers.IO) {
+    /** Fetch agents across ALL paired machines in parallel and group into top-level MachineMenuItems. */
+    suspend fun fetchFleetSnapshot(): FleetSnapshot = withContext(Dispatchers.IO) {
+        val profiles = store.getMachines()
+        if (profiles.isEmpty()) return@withContext FleetSnapshot(emptyList(), emptyList())
+
+        val results = coroutineScope {
+            profiles.map { profile ->
+                async {
+                    try {
+                        val agents = fetchAgents(profile.id)
+                        Triple(profile, true, agents)
+                    } catch (_: Exception) {
+                        Triple(profile, false, emptyList<AgentSummary>())
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val allAgents = mutableListOf<AgentSummary>()
+        val machineItems = mutableListOf<MachineMenuItem>()
+        val seenMachineIds = HashSet<String>()
+
+        for ((profile, online, agents) in results) {
+            allAgents.addAll(agents)
+            val localAgents = agents.filter { !it.id.startsWith("peer:") }
+            val activeUrl = activeBaseUrlByMachine[profile.id] ?: profile.primaryUrl
+            val via = if (activeUrl.startsWith("https://")) "4G HTTPS" else "LAN"
+            val providers = localAgents.map { it.provider }.distinct()
+
+            if (seenMachineIds.add(profile.id)) {
+                machineItems.add(
+                    MachineMenuItem(
+                        id = profile.id,
+                        profileId = profile.id,
+                        name = profile.name,
+                        subtitle = if (online) "$via · ${localAgents.size} sessions" else "Offline · tap to retry",
+                        online = online,
+                        runningCount = localAgents.count { it.status == "running" },
+                        totalSessions = localAgents.size,
+                        providers = providers,
+                    )
+                )
+            }
+
+            // Also surface any federated peer bridges hosted behind this machine
+            val peerGroups = agents.filter { it.id.startsWith("peer:") }.groupBy { it.machineId }
+            for ((peerMachineId, pAgents) in peerGroups) {
+                if (!seenMachineIds.add(peerMachineId)) continue
+                val pName = pAgents.firstOrNull()?.machineName ?: "Remote"
+                machineItems.add(
+                    MachineMenuItem(
+                        id = peerMachineId,
+                        profileId = profile.id,
+                        name = pName,
+                        subtitle = "Peer via ${profile.name} · ${pAgents.size} sessions",
+                        online = true,
+                        runningCount = pAgents.count { it.status == "running" },
+                        totalSessions = pAgents.size,
+                        providers = pAgents.map { it.provider }.distinct(),
+                    )
+                )
+            }
+        }
+
+        FleetSnapshot(machines = machineItems, agents = allAgents)
+    }
+
+    suspend fun fetchMessages(agentId: String, profileId: String? = null, limit: Int = 25): List<AgentMessage> =
+        withContext(Dispatchers.IO) {
+            val machine = resolveMachine(profileId)
+            val enc = URLEncoder.encode(agentId, "UTF-8")
+            val raw = executeWithFailover("/api/agents/$enc/messages?limit=$limit", machine) { it.get() }
+            ProtocolParser.parseMessages(raw)
+        }
+
+    suspend fun sendTextPrompt(
+        agentId: String,
+        text: String,
+        profileId: String? = null,
+        imageJpeg: ByteArray? = null,
+        speakReply: Boolean = true,
+    ): PromptResponse = withContext(Dispatchers.IO) {
+        val machine = resolveMachine(profileId)
         val enc = URLEncoder.encode(agentId, "UTF-8")
-        val raw = executeWithFailover("/api/agents/$enc/messages?limit=$limit") { it.get() }
-        ProtocolParser.parseMessages(raw)
+        val json = JSONObject()
+            .put("text", text)
+            .put("speak_reply", speakReply)
+        if (imageJpeg != null) {
+            json.put("image_base64", Base64.encodeToString(imageJpeg, Base64.NO_WRAP))
+            json.put("image_mime", "image/jpeg")
+        }
+        val body = json.toString().toRequestBody("application/json".toMediaType())
+        val raw = executeWithFailover("/api/agents/$enc/prompt", machine) { it.post(body) }
+        ProtocolParser.parsePromptResponse(raw)
     }
 
     suspend fun sendVoice(
         agentId: String,
         wavBytes: ByteArray,
-        imageJpeg: ByteArray?,
-        speakReply: Boolean,
+        profileId: String? = null,
+        imageJpeg: ByteArray? = null,
+        speakReply: Boolean = true,
     ): PromptResponse = withContext(Dispatchers.IO) {
+        val machine = resolveMachine(profileId)
         val enc = URLEncoder.encode(agentId, "UTF-8")
-        val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
+        val mp = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
             .addFormDataPart(
                 "audio",
                 "ptt.wav",
                 wavBytes.toRequestBody("audio/wav".toMediaType())
             )
             .addFormDataPart("speak_reply", speakReply.toString())
-
         if (imageJpeg != null) {
-            multipart.addFormDataPart(
+            mp.addFormDataPart(
                 "image",
-                "r1-eye.jpg",
+                "r1_eye.jpg",
                 imageJpeg.toRequestBody("image/jpeg".toMediaType())
             )
         }
-        val body = multipart.build()
-        val raw = executeWithFailover("/api/agents/$enc/voice") { it.post(body) }
+        val body = mp.build()
+        val raw = executeWithFailover("/api/agents/$enc/voice", machine) { it.post(body) }
         ProtocolParser.parsePromptResponse(raw)
     }
 
-    suspend fun sendTextPrompt(
-        agentId: String,
-        text: String,
-        speakReply: Boolean,
-        imageJpeg: ByteArray? = null,
-    ): PromptResponse = withContext(Dispatchers.IO) {
-        val enc = URLEncoder.encode(agentId, "UTF-8")
-        val jsonObj = JSONObject()
-            .put("text", text)
-            .put("speak_reply", speakReply)
-        if (imageJpeg != null) {
-            jsonObj.put("image_base64", Base64.encodeToString(imageJpeg, Base64.NO_WRAP))
-            jsonObj.put("image_mime", "image/jpeg")
+    suspend fun uploadWebcamFrame(
+        jpegBytes: ByteArray,
+        angle: Int,
+        width: Int,
+        height: Int,
+        profileId: String? = null,
+    ): Int = withContext(Dispatchers.IO) {
+        val machine = resolveMachine(profileId)
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("frame", "frame.jpg", jpegBytes.toRequestBody("image/jpeg".toMediaType()))
+            .addFormDataPart("angle", angle.toString())
+            .addFormDataPart("width", width.toString())
+            .addFormDataPart("height", height.toString())
+            .build()
+        val raw = executeWithFailover("/api/webcam/frame", machine) { it.post(body) }
+        JSONObject(raw).optInt("frame_count", 0)
+    }
+
+    suspend fun downloadMedia(pathOrUrl: String, profileId: String? = null): ByteArray = withContext(Dispatchers.IO) {
+        val machine = resolveMachine(profileId)
+        if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
+            val req = authRequestBuilder(pathOrUrl, machine.authToken).get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("Media HTTP ${resp.code}")
+                return@withContext resp.body?.bytes() ?: ByteArray(0)
+            }
         }
-        val body = jsonObj.toString().toRequestBody("application/json".toMediaType())
-        val raw = executeWithFailover("/api/agents/$enc/prompt") { it.post(body) }
-        ProtocolParser.parsePromptResponse(raw)
-    }
-
-    suspend fun downloadMedia(mediaPath: String): ByteArray = withContext(Dispatchers.IO) {
-        val candidates = candidateUrls()
+        val candidates = candidateUrls(machine)
         var lastError: Exception? = null
         for (base in candidates) {
-            val url = if (mediaPath.startsWith("http")) mediaPath else "$base$mediaPath"
-            val req = authRequestBuilder(url).get().build()
+            val req = authRequestBuilder("$base$pathOrUrl", machine.authToken).get().build()
             try {
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("Media HTTP ${resp.code}")
-                    activeBaseUrl = base
+                    activeBaseUrlByMachine[machine.id] = base
                     return@withContext resp.body?.bytes() ?: ByteArray(0)
                 }
             } catch (e: Exception) {
@@ -180,43 +309,51 @@ class BridgeClient(private val store: SettingsStore) {
         throw lastError ?: IOException("Media download failed")
     }
 
-    fun authenticatedMediaUrl(mediaPath: String): String {
-        val base = activeBaseUrl ?: store.primaryUrl
-        val sep = if (mediaPath.contains("?")) "&" else "?"
-        val encToken = URLEncoder.encode(store.authToken, "UTF-8")
-        return "$base$mediaPath${sep}token=$encToken"
-    }
-
-    suspend fun cancelAgent(agentId: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun cancelAgent(agentId: String, profileId: String? = null): Boolean = withContext(Dispatchers.IO) {
+        val machine = resolveMachine(profileId)
         val enc = URLEncoder.encode(agentId, "UTF-8")
-        val raw = executeWithFailover("/api/agents/$enc/cancel") {
+        val raw = executeWithFailover("/api/agents/$enc/cancel", machine) {
             it.post("{}".toRequestBody("application/json".toMediaType()))
         }
         JSONObject(raw).optBoolean("cancelled", false)
     }
 
-    suspend fun resolveApproval(approvalId: String, approved: Boolean): Boolean = withContext(Dispatchers.IO) {
-        val json = JSONObject().put("approved", approved).toString()
-        val body = json.toRequestBody("application/json".toMediaType())
-        val raw = executeWithFailover("/api/approvals/$approvalId") { it.post(body) }
-        JSONObject(raw).optBoolean("resolved", false)
-    }
+    suspend fun resolveApproval(approvalId: String, approved: Boolean, profileId: String? = null): Boolean =
+        withContext(Dispatchers.IO) {
+            val machine = resolveMachine(profileId)
+            val json = JSONObject().put("approved", approved).toString()
+            val body = json.toRequestBody("application/json".toMediaType())
+            val raw = executeWithFailover("/api/approvals/$approvalId", machine) { it.post(body) }
+            JSONObject(raw).optBoolean("resolved", false)
+        }
 
-    suspend fun downloadAudio(audioPath: String): ByteArray = withContext(Dispatchers.IO) {
-        val base = activeBaseUrl ?: store.primaryUrl
+    suspend fun downloadAudio(audioPath: String, profileId: String? = null): ByteArray = withContext(Dispatchers.IO) {
+        val machine = resolveMachine(profileId)
+        val base = activeBaseUrlByMachine[machine.id] ?: machine.primaryUrl
         val url = if (audioPath.startsWith("http")) audioPath else "$base$audioPath"
-        val req = authRequestBuilder(url).get().build()
+        val req = authRequestBuilder(url, machine.authToken).get().build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("Audio download HTTP ${resp.code}")
             resp.body?.bytes() ?: ByteArray(0)
         }
     }
 
+    fun authenticatedMediaUrl(pathOrUrl: String, profileId: String? = null): String {
+        val machine = runCatching { resolveMachine(profileId) }.getOrNull() ?: return pathOrUrl
+        val base = activeBaseUrlByMachine[machine.id] ?: machine.primaryUrl
+        val full = if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
+            pathOrUrl
+        } else {
+            "$base$pathOrUrl"
+        }
+        val sep = if (full.contains("?")) "&" else "?"
+        val enc = URLEncoder.encode(machine.authToken, "UTF-8")
+        return "$full${sep}token=$enc"
+    }
+
     /**
-     * Protocol v2 single-use encrypted QR pairing handshake:
-     * 1. Computes HMAC-SHA256 proof using ephemeral 256-bit secret from the 60s QR code.
-     * 2. Calls POST /api/pair/claim (burns pair_id on server immediately).
-     * 3. Decrypts the AES-256-GCM envelope to recover the revocable device token and optional keys.
+     * Protocol v2 single-use encrypted QR pairing handshake with automatic retry
+     * (handles Cloudflare Quick Tunnel DNS propagation + gives exact diagnostic error per URL).
      */
     suspend fun claimSecurePairing(qr: PairingPayload): ClaimedPairing = withContext(Dispatchers.IO) {
         val pairId = qr.pairId ?: throw IOException("Missing pair_id")
@@ -238,29 +375,45 @@ class BridgeClient(private val store: SettingsStore) {
 
             val candidates = listOfNotNull(
                 qr.url.trimEnd('/').takeIf { it.isNotBlank() },
-                qr.fallbackUrl?.trimEnd('/')?.takeIf { it.isNotBlank() }
+                qr.fallbackUrl?.trimEnd('/')?.takeIf { it.isNotBlank() && it != qr.url.trimEnd('/') }
             )
             var rawResp: String? = null
-            var lastErr: Exception? = null
-            for (base in candidates) {
-                val req = Request.Builder()
-                    .url("$base/api/pair/claim")
-                    .post(bodyJson.toRequestBody("application/json".toMediaType()))
-                    .build()
-                try {
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            throw IOException("Claim failed HTTP ${resp.code}: ${resp.body?.string().orEmpty()}")
+            val errors = mutableListOf<String>()
+
+            // Up to 2 attempts in case a freshly started Cloudflare Quick Tunnel is still propagating DNS
+            outer@ for (attempt in 1..2) {
+                for (base in candidates) {
+                    val req = Request.Builder()
+                        .url("$base/api/pair/claim")
+                        .post(bodyJson.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    try {
+                        client.newCall(req).execute().use { resp ->
+                            val text = resp.body?.string().orEmpty()
+                            if (!resp.isSuccessful) {
+                                if (resp.code in 400..499) {
+                                    throw ServerHttpException(resp.code, "HTTP ${resp.code}: $text")
+                                }
+                                throw IOException("HTTP ${resp.code}")
+                            }
+                            rawResp = text
                         }
-                        activeBaseUrl = base
-                        rawResp = resp.body?.string().orEmpty()
+                        break@outer
+                    } catch (e: ServerHttpException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (attempt == 2) {
+                            val shortErr = e.javaClass.simpleName + ": " + (e.message?.take(55) ?: "failed")
+                            errors.add("$base -> $shortErr")
+                        }
                     }
-                    break
-                } catch (e: Exception) {
-                    lastErr = e
                 }
+                if (attempt == 1) Thread.sleep(1500L)
             }
-            val envelopeStr = rawResp ?: throw (lastErr ?: IOException("Bridge unreachable"))
+
+            val envelopeStr = rawResp ?: throw IOException(
+                "Could not reach bridge (${errors.joinToString("; ")}). On Linux, enable 4G LTE Tunnel or allow port 8765."
+            )
             val env = JSONObject(envelopeStr)
             val nonce = decodeBase64Url(env.getString("nonce"))
             val ciphertext = decodeBase64Url(env.getString("ciphertext"))
@@ -308,27 +461,33 @@ class BridgeClient(private val store: SettingsStore) {
     }
 
     fun connectWebSocket(
+        profileId: String? = null,
         onEvent: (String) -> Unit,
         onStateChange: (Boolean) -> Unit,
     ) {
+        val machine = runCatching { resolveMachine(profileId) }.getOrNull() ?: return
+        if (webSocket != null && webSocketMachineId == machine.id) return
         disconnectWebSocket()
-        val candidates = candidateUrls()
-        if (candidates.isEmpty() || store.authToken.isBlank()) return
-        connectWebSocketAtIndex(candidates, 0, onEvent, onStateChange)
+        val candidates = candidateUrls(machine)
+        if (candidates.isEmpty() || machine.authToken.isBlank()) return
+        webSocketMachineId = machine.id
+        connectWebSocketAtIndex(machine, candidates, 0, onEvent, onStateChange)
     }
 
     private fun connectWebSocketAtIndex(
+        machine: MachineProfile,
         candidates: List<String>,
         index: Int,
         onEvent: (String) -> Unit,
         onStateChange: (Boolean) -> Unit,
     ) {
         val base = candidates.getOrNull(index) ?: run {
+            webSocketMachineId = null
             onStateChange(false)
             return
         }
         val wsBase = base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
-        val encToken = URLEncoder.encode(store.authToken, "UTF-8")
+        val encToken = URLEncoder.encode(machine.authToken, "UTF-8")
         val req = Request.Builder().url("$wsBase/ws?token=$encToken").build()
 
         var opened = false
@@ -337,7 +496,7 @@ class BridgeClient(private val store: SettingsStore) {
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     opened = true
-                    activeBaseUrl = base
+                    activeBaseUrlByMachine[machine.id] = base
                     onStateChange(true)
                 }
 
@@ -346,14 +505,15 @@ class BridgeClient(private val store: SettingsStore) {
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocketMachineId = null
                     onStateChange(false)
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (!opened && index + 1 < candidates.size) {
-                        // Seamlessly fail over WebSocket from primary URL to LAN fallback URL!
-                        connectWebSocketAtIndex(candidates, index + 1, onEvent, onStateChange)
+                        connectWebSocketAtIndex(machine, candidates, index + 1, onEvent, onStateChange)
                     } else {
+                        webSocketMachineId = null
                         onStateChange(false)
                     }
                 }
@@ -364,5 +524,6 @@ class BridgeClient(private val store: SettingsStore) {
     fun disconnectWebSocket() {
         webSocket?.close(1000, "R1 sleep")
         webSocket = null
+        webSocketMachineId = null
     }
 }

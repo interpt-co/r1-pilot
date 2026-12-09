@@ -34,6 +34,7 @@ class CameraMotorController(private val context: Context) {
     }
 
     private var currentAngle: Int = ANGLE_STOWED
+    fun getAngle(): Int = currentAngle
     private var activeTextureView: TextureView? = null
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null

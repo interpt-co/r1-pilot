@@ -46,9 +46,12 @@ import dev.r1pilot.app.hardware.VoiceRecorder
 import dev.r1pilot.app.input.R1InputController
 import dev.r1pilot.app.net.AgentSummary
 import dev.r1pilot.app.net.BridgeClient
+import dev.r1pilot.app.net.MachineMenuItem
 import dev.r1pilot.app.net.MediaAttachment
 import dev.r1pilot.app.net.ProtocolParser
 import dev.r1pilot.app.ui.AgentListAdapter
+import dev.r1pilot.app.ui.MenuListAdapter
+import dev.r1pilot.app.ui.MenuRow
 import dev.r1pilot.app.ui.TranscriptAdapter
 import dev.r1pilot.app.ui.VuMeterView
 import kotlinx.coroutines.CoroutineScope
@@ -66,8 +69,8 @@ import kotlinx.coroutines.withContext
  */
 class MainActivity : AppCompatActivity() {
 
-    private enum class ScreenMode { AGENTS, DETAIL, SETTINGS, CAMERA }
-    private enum class CameraPurpose { QR_PAIR, ATTACH_PHOTO }
+    private enum class ScreenMode { MACHINES, PROVIDERS, AGENTS, DETAIL, SETTINGS, CAMERA }
+    private enum class CameraPurpose { QR_PAIR, ATTACH_PHOTO, LIVE_WEBCAM }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -80,6 +83,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var audioPlayer: AudioReplyPlayer
     private lateinit var powerHelper: PowerManagerHelper
 
+    private lateinit var machineAdapter: MenuListAdapter
+    private lateinit var providerAdapter: MenuListAdapter
     private lateinit var agentAdapter: AgentListAdapter
     private lateinit var transcriptAdapter: TranscriptAdapter
 
@@ -88,7 +93,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtNetwork: TextView
     private lateinit var txtHeaderTitle: TextView
     private lateinit var txtBattery: TextView
+    private lateinit var viewMachines: View
+    private lateinit var recyclerMachines: RecyclerView
+    private lateinit var txtEmptyMachines: TextView
+    private lateinit var viewProviders: View
+    private lateinit var txtProvidersHeader: TextView
+    private lateinit var recyclerProviders: RecyclerView
     private lateinit var viewAgents: View
+    private lateinit var txtSessionsHeader: TextView
     private lateinit var viewDetail: View
     private lateinit var viewSettings: ScrollView
     private lateinit var viewCamera: View
@@ -100,6 +112,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtApprovalTitle: TextView
     private lateinit var txtApprovalDetail: TextView
     private lateinit var txtBridgeUrl: TextView
+    private lateinit var pairedMachinesList: LinearLayout
+    private lateinit var btnOpenSettings: TextView
+    private lateinit var btnQuickCam: TextView
+    private lateinit var btnModePhoto: TextView
+    private lateinit var btnModeWebcam: TextView
+    private lateinit var btnModeQr: TextView
     private lateinit var btnPowerProfile: TextView
     private lateinit var btnTtsToggle: TextView
     private lateinit var txtBrightnessVal: TextView
@@ -136,9 +154,26 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtCmdOutputMeta: TextView
     private lateinit var txtCmdOutputBody: TextView
 
-    private var screenMode = ScreenMode.AGENTS
-    private var cameraPurpose = CameraPurpose.QR_PAIR
+    private var screenMode = ScreenMode.MACHINES
+    private var prevNonModalScreen = ScreenMode.MACHINES
+    private var cameraPurpose = CameraPurpose.ATTACH_PHOTO
+    private var allMachines: List<MachineMenuItem> = emptyList()
+    private var allFleetAgents: List<AgentSummary> = emptyList()
+    private var selectedMachineId: String? = null
+    private var selectedMachineName: String? = null
+    private var selectedProfileId: String? = null
+    private var selectedProvider: String? = null
     private var activeAgent: AgentSummary? = null
+    private var webcamUploading = false
+    private var webcamFrameCount = 0
+    private val webcamStreamRunnable = object : Runnable {
+        override fun run() {
+            if (isActivityForeground && screenMode == ScreenMode.CAMERA && cameraPurpose == CameraPurpose.LIVE_WEBCAM) {
+                pushWebcamFrameNow()
+                mainHandler.postDelayed(this, 1500L)
+            }
+        }
+    }
     private var activityExpanded = false
     private var isActivityForeground = false
     private var pendingPhotoJpeg: ByteArray? = null
@@ -174,7 +209,7 @@ class MainActivity : AppCompatActivity() {
             val cur = activeAgent
             if (isActivityForeground && screenMode == ScreenMode.DETAIL && cur != null) {
                 refreshAgents()
-                loadMessages(cur.id, autoScroll = false)
+                loadMessages(cur.id, cur.sourceProfileId, autoScroll = false)
                 val delayMs = if (cur.status == "running") 2000L else 4500L
                 mainHandler.postDelayed(this, delayMs)
             }
@@ -205,7 +240,7 @@ class MainActivity : AppCompatActivity() {
         if (!store.isPaired()) {
             showScreen(ScreenMode.SETTINGS)
         } else {
-            showScreen(ScreenMode.AGENTS)
+            showScreen(ScreenMode.MACHINES)
         }
     }
 
@@ -214,7 +249,14 @@ class MainActivity : AppCompatActivity() {
         txtNetwork = findViewById(R.id.txtNetwork)
         txtHeaderTitle = findViewById(R.id.txtHeaderTitle)
         txtBattery = findViewById(R.id.txtBattery)
+        viewMachines = findViewById(R.id.viewMachines)
+        recyclerMachines = findViewById(R.id.recyclerMachines)
+        txtEmptyMachines = findViewById(R.id.txtEmptyMachines)
+        viewProviders = findViewById(R.id.viewProviders)
+        txtProvidersHeader = findViewById(R.id.txtProvidersHeader)
+        recyclerProviders = findViewById(R.id.recyclerProviders)
         viewAgents = findViewById(R.id.viewAgents)
+        txtSessionsHeader = findViewById(R.id.txtSessionsHeader)
         viewDetail = findViewById(R.id.viewDetail)
         viewSettings = findViewById(R.id.viewSettings)
         viewCamera = findViewById(R.id.viewCamera)
@@ -226,6 +268,12 @@ class MainActivity : AppCompatActivity() {
         txtApprovalTitle = findViewById(R.id.txtApprovalTitle)
         txtApprovalDetail = findViewById(R.id.txtApprovalDetail)
         txtBridgeUrl = findViewById(R.id.txtBridgeUrl)
+        pairedMachinesList = findViewById(R.id.pairedMachinesList)
+        btnOpenSettings = findViewById(R.id.btnOpenSettings)
+        btnQuickCam = findViewById(R.id.btnQuickCam)
+        btnModePhoto = findViewById(R.id.btnModePhoto)
+        btnModeWebcam = findViewById(R.id.btnModeWebcam)
+        btnModeQr = findViewById(R.id.btnModeQr)
         btnPowerProfile = findViewById(R.id.btnPowerProfile)
         btnTtsToggle = findViewById(R.id.btnTtsToggle)
         txtBrightnessVal = findViewById(R.id.txtBrightnessVal)
@@ -264,6 +312,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupLists() {
+        machineAdapter = MenuListAdapter { row, _ ->
+            val m = allMachines.find { it.id == row.id }
+            if (m != null) openMachineProviders(m)
+        }
+        recyclerMachines.layoutManager = LinearLayoutManager(this)
+        recyclerMachines.itemAnimator = null
+        recyclerMachines.adapter = machineAdapter
+
+        providerAdapter = MenuListAdapter { row, _ ->
+            openProviderSessions(row.id)
+        }
+        recyclerProviders.layoutManager = LinearLayoutManager(this)
+        recyclerProviders.itemAnimator = null
+        recyclerProviders.adapter = providerAdapter
+
         agentAdapter = AgentListAdapter { agent, _ -> openAgentDetail(agent) }
         recyclerAgents.layoutManager = LinearLayoutManager(this)
         recyclerAgents.itemAnimator = null // Zero animation overhead on Cortex-A53
@@ -303,6 +366,19 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupButtons() {
+        findViewById<View>(R.id.btnRefreshFleet).setOnClickListener {
+            refreshAgents()
+            Toast.makeText(this, "Syncing machines...", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<View>(R.id.btnBackToMachines).setOnClickListener {
+            selectedProvider = null
+            showScreen(ScreenMode.MACHINES)
+        }
+        findViewById<View>(R.id.btnBackToProviders).setOnClickListener {
+            selectedProvider = null
+            rebuildProviderList()
+            showScreen(ScreenMode.PROVIDERS)
+        }
         findViewById<View>(R.id.btnBack).setOnClickListener {
             activeAgent = null
             activityExpanded = false
@@ -318,11 +394,25 @@ class MainActivity : AppCompatActivity() {
             scrollActivityDrawer.visibility = if (activityExpanded) View.VISIBLE else View.GONE
             txtActivityChevron.text = if (activityExpanded) "▴" else "▾"
         }
-        findViewById<View>(R.id.btnOpenSettings).setOnClickListener {
-            showScreen(if (screenMode == ScreenMode.SETTINGS) ScreenMode.AGENTS else ScreenMode.SETTINGS)
+        btnOpenSettings.setOnClickListener {
+            if (screenMode == ScreenMode.CAMERA) closeCamera()
+            if (screenMode == ScreenMode.SETTINGS) {
+                showScreen(if (store.isPaired()) prevNonModalScreen else ScreenMode.MACHINES)
+            } else {
+                showScreen(ScreenMode.SETTINGS)
+            }
         }
-        findViewById<View>(R.id.btnQuickCam).setOnClickListener {
-            openCamera(CameraPurpose.ATTACH_PHOTO)
+        btnQuickCam.setOnClickListener {
+            if (screenMode == ScreenMode.CAMERA) {
+                closeCamera()
+            } else {
+                val defaultMode = if (screenMode == ScreenMode.DETAIL) {
+                    CameraPurpose.ATTACH_PHOTO
+                } else {
+                    CameraPurpose.LIVE_WEBCAM
+                }
+                openCamera(defaultMode)
+            }
         }
         btnAttachCam.setOnClickListener {
             openCamera(CameraPurpose.ATTACH_PHOTO)
@@ -330,7 +420,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnStopAgent).setOnClickListener {
             val agent = activeAgent ?: return@setOnClickListener
             scope.launch {
-                runCatching { bridge.cancelAgent(agent.id) }
+                runCatching { bridge.cancelAgent(agent.id, agent.sourceProfileId) }
                 refreshAgents()
             }
         }
@@ -377,20 +467,33 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.btnCloseSettings).setOnClickListener {
             inputController.calibrationMode = false
-            showScreen(ScreenMode.AGENTS)
+            showScreen(if (store.isPaired()) ScreenMode.MACHINES else ScreenMode.SETTINGS)
             if (store.isPaired()) wakeNetworkAndSync()
         }
 
-        // Camera overlay buttons
+        // Camera overlay buttons + Photo / Live Webcam / QR mode switcher
+        btnModePhoto.setOnClickListener { openCamera(CameraPurpose.ATTACH_PHOTO) }
+        btnModeWebcam.setOnClickListener { openCamera(CameraPurpose.LIVE_WEBCAM) }
+        btnModeQr.setOnClickListener { openCamera(CameraPurpose.QR_PAIR) }
+
         findViewById<View>(R.id.btnCamCancel).setOnClickListener { closeCamera() }
-        findViewById<View>(R.id.btnCamFlip).setOnClickListener { cameraController.flipFrontRear() }
-        findViewById<View>(R.id.btnCamSnap).setOnClickListener {
-            val jpeg = cameraController.captureSnapshotJpeg(cameraTexture)
-            if (jpeg != null) {
-                setPendingPhoto(jpeg)
-                Toast.makeText(this, "Photo attached · Hold PTT or tap SEND", Toast.LENGTH_SHORT).show()
+        findViewById<View>(R.id.btnCamFlip).setOnClickListener {
+            cameraController.flipFrontRear()
+            if (cameraPurpose == CameraPurpose.LIVE_WEBCAM) {
+                mainHandler.postDelayed({ pushWebcamFrameNow() }, 350L)
             }
-            closeCamera()
+        }
+        findViewById<View>(R.id.btnCamSnap).setOnClickListener {
+            if (cameraPurpose == CameraPurpose.LIVE_WEBCAM) {
+                pushWebcamFrameNow(forceToast = true)
+            } else {
+                val jpeg = cameraController.captureSnapshotJpeg(cameraTexture)
+                if (jpeg != null) {
+                    setPendingPhoto(jpeg)
+                    Toast.makeText(this, "Photo attached · Hold side PTT or tap SEND", Toast.LENGTH_SHORT).show()
+                }
+                closeCamera()
+            }
         }
 
         findViewById<View>(R.id.btnClearPhoto).setOnClickListener {
@@ -403,21 +506,6 @@ class MainActivity : AppCompatActivity() {
             closeMediaLightbox()
         }
         imgLightbox.setOnClickListener { closeMediaLightbox() }
-
-        // On-screen touch PTT pad (mirrors the physical side PTT button)
-        findViewById<View>(R.id.btnTouchPtt).setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    startPttCapture()
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    finishPttCapture()
-                    true
-                }
-                else -> false
-            }
-        }
     }
 
     private fun requestRuntimePermissions() {
@@ -447,6 +535,7 @@ class MainActivity : AppCompatActivity() {
         isActivityForeground = false
         mainHandler.removeCallbacks(runningPollRunnable)
         mainHandler.removeCallbacks(wsReconnectRunnable)
+        mainHandler.removeCallbacks(webcamStreamRunnable)
         closeMediaLightbox()
         cameraController.stopPreview(stowCamera = true)
         // Let spoken TTS replies finish cleanly even if the TFT screen turns off to save battery!
@@ -551,9 +640,17 @@ class MainActivity : AppCompatActivity() {
             scrollCmdOutput.smoothScrollBy(0, delta * 155)
             return
         }
+        val step = if (delta > 0) 1 else -1
         when (screenMode) {
+            ScreenMode.MACHINES -> {
+                val pos = machineAdapter.moveFocus(step)
+                if (pos >= 0) recyclerMachines.scrollToPosition(pos)
+            }
+            ScreenMode.PROVIDERS -> {
+                val pos = providerAdapter.moveFocus(step)
+                if (pos >= 0) recyclerProviders.scrollToPosition(pos)
+            }
             ScreenMode.AGENTS -> {
-                val step = if (delta > 0) 1 else -1
                 val pos = agentAdapter.moveFocus(step)
                 if (pos >= 0) recyclerAgents.scrollToPosition(pos)
             }
@@ -572,13 +669,22 @@ class MainActivity : AppCompatActivity() {
         connectLiveSocket()
     }
 
-    private fun connectLiveSocket() {
+    private fun connectLiveSocket(profileId: String? = selectedProfileId) {
         mainHandler.removeCallbacks(wsReconnectRunnable)
         bridge.connectWebSocket(
-            onEvent = {
+            profileId = profileId,
+            onEvent = { raw ->
+                if (raw.contains("webcam_capture")) {
+                    mainHandler.post {
+                        if (screenMode == ScreenMode.CAMERA && cameraPurpose == CameraPurpose.LIVE_WEBCAM) {
+                            pushWebcamFrameNow()
+                        }
+                    }
+                    return@connectWebSocket
+                }
                 mainHandler.post {
                     refreshAgents()
-                    activeAgent?.let { loadMessages(it.id, autoScroll = false) }
+                    activeAgent?.let { loadMessages(it.id, it.sourceProfileId, autoScroll = false) }
                 }
             },
             onStateChange = { connected ->
@@ -607,19 +713,39 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showScreen(mode: ScreenMode) {
+        if (mode != ScreenMode.SETTINGS && mode != ScreenMode.CAMERA) {
+            prevNonModalScreen = mode
+        }
         screenMode = mode
+        viewMachines.visibility = if (mode == ScreenMode.MACHINES) View.VISIBLE else View.GONE
+        viewProviders.visibility = if (mode == ScreenMode.PROVIDERS) View.VISIBLE else View.GONE
         viewAgents.visibility = if (mode == ScreenMode.AGENTS) View.VISIBLE else View.GONE
         viewDetail.visibility = if (mode == ScreenMode.DETAIL) View.VISIBLE else View.GONE
         viewSettings.visibility = if (mode == ScreenMode.SETTINGS) View.VISIBLE else View.GONE
         viewCamera.visibility = if (mode == ScreenMode.CAMERA) View.VISIBLE else View.GONE
+
+        btnOpenSettings.setBackgroundResource(
+            if (mode == ScreenMode.SETTINGS) R.drawable.bg_pill_orange else R.drawable.bg_pill_dark
+        )
+        btnQuickCam.setBackgroundResource(
+            if (mode == ScreenMode.CAMERA) R.drawable.bg_pill_dark else R.drawable.bg_pill_orange
+        )
+        btnQuickCam.text = if (mode == ScreenMode.CAMERA) "✕  CLOSE CAM" else "◉  CAMERA"
+
         txtHeaderTitle.text = when (mode) {
-            ScreenMode.AGENTS -> store.bridgeName.uppercase()
+            ScreenMode.MACHINES -> "R1 PILOT"
+            ScreenMode.PROVIDERS -> (selectedMachineName ?: "MACHINE").uppercase()
+            ScreenMode.AGENTS -> "${providerLabel(selectedProvider)} · ${(selectedMachineName ?: "").uppercase()}"
             ScreenMode.DETAIL -> {
                 val a = activeAgent
                 if (a != null) "${providerLabel(a.provider)} · ${a.name}" else "AGENT"
             }
-            ScreenMode.SETTINGS -> "SETTINGS"
-            ScreenMode.CAMERA -> if (cameraPurpose == CameraPurpose.QR_PAIR) "SCAN QR" else "R1 EYE"
+            ScreenMode.SETTINGS -> "CONFIG"
+            ScreenMode.CAMERA -> when (cameraPurpose) {
+                CameraPurpose.QR_PAIR -> "PAIR QR"
+                CameraPurpose.LIVE_WEBCAM -> "LIVE WEBCAM"
+                CameraPurpose.ATTACH_PHOTO -> "R1 CAMERA"
+            }
         }
         if (mode == ScreenMode.SETTINGS) refreshSettingsLabels()
     }
@@ -696,6 +822,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyFontScale(pct: Int) {
         val scale = (pct / 100f).coerceIn(0.75f, 1.50f)
+        machineAdapter.setFontScale(scale)
+        providerAdapter.setFontScale(scale)
         agentAdapter.setFontScale(scale)
         transcriptAdapter.setFontScale(scale)
         txtCmdOutputBody.textSize = 9.5f * scale
@@ -736,7 +864,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshSettingsLabels() {
-        txtBridgeUrl.text = if (store.isPaired()) store.primaryUrl else "Not paired"
+        val machines = store.getMachines()
+        txtBridgeUrl.text = if (machines.isEmpty()) {
+            "No machines paired yet"
+        } else {
+            "${machines.size} paired · tap + PAIR QR to add Mac or Linux"
+        }
+        pairedMachinesList.removeAllViews()
+        for (m in machines) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_card)
+                setPadding(10, 7, 8, 7)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 5 }
+            }
+            val info = TextView(this).apply {
+                text = "${m.name}\n${m.primaryUrl}"
+                textSize = 9.5f
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.r1_text_primary))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val delBtn = TextView(this).apply {
+                text = "✕"
+                textSize = 11f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.r1_status_error))
+                setPadding(12, 4, 8, 4)
+                setOnClickListener {
+                    store.removeMachine(m.id)
+                    refreshSettingsLabels()
+                    refreshAgents()
+                }
+            }
+            row.addView(info)
+            row.addView(delBtn)
+            pairedMachinesList.addView(row)
+        }
+
         btnPowerProfile.text = store.powerProfile.label
         btnTtsToggle.text = if (store.ttsEnabled) "SPEAKER TTS: ON" else "SPEAKER TTS: OFF"
 
@@ -763,15 +932,52 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshAgents() {
-        if (!store.isPaired()) return
+        if (!store.isPaired()) {
+            allMachines = emptyList()
+            allFleetAgents = emptyList()
+            machineAdapter.submit(emptyList())
+            txtEmptyMachines.visibility = View.VISIBLE
+            return
+        }
         scope.launch {
             try {
-                val list = bridge.fetchAgents()
-                agentAdapter.submit(list)
-                txtEmptyAgents.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-                // Keep active agent approval and running command status in sync
+                val fleet = bridge.fetchFleetSnapshot()
+                allMachines = fleet.machines
+                allFleetAgents = fleet.agents
+
+                // 1. Update Level 1 (Machines) list
+                val machineRows = fleet.machines.map { m ->
+                    val provBadges = m.providers.joinToString(" · ") { providerLabel(it) }
+                    val dot = when {
+                        !m.online -> ContextCompat.getColor(this@MainActivity, R.color.r1_status_error)
+                        m.runningCount > 0 -> ContextCompat.getColor(this@MainActivity, R.color.r1_orange)
+                        else -> ContextCompat.getColor(this@MainActivity, R.color.r1_status_idle)
+                    }
+                    MenuRow(
+                        id = m.id,
+                        badge = if (m.online) "ONLINE" else "OFFLINE",
+                        badgeColor = dot,
+                        title = m.name,
+                        subtitle = m.subtitle,
+                        preview = if (provBadges.isNotBlank()) provBadges else if (m.online) "No active sessions" else "Check bridge / 4G tunnel",
+                        countLabel = if (m.runningCount > 0) "${m.runningCount} RUN" else "${m.totalSessions}",
+                        dotColor = dot,
+                    )
+                }
+                machineAdapter.submit(machineRows)
+                txtEmptyMachines.visibility = if (machineRows.isEmpty()) View.VISIBLE else View.GONE
+
+                // 2. Keep Level 2 (Providers) and Level 3 (Sessions) fresh
+                if (selectedMachineId != null) {
+                    rebuildProviderList()
+                }
+                if (selectedMachineId != null && selectedProvider != null) {
+                    rebuildSessionsList()
+                }
+
+                // 3. Keep active agent approval & running banner fresh
                 activeAgent?.let { cur ->
-                    list.find { it.id == cur.id }?.let { updated ->
+                    fleet.agents.find { it.id == cur.id && it.sourceProfileId == cur.sourceProfileId }?.let { updated ->
                         activeAgent = updated
                         bindApprovalCard(updated)
                         bindRunningBanner(updated)
@@ -784,9 +990,75 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openMachineProviders(machine: MachineMenuItem) {
+        selectedMachineId = machine.id
+        selectedMachineName = machine.name
+        selectedProfileId = machine.profileId
+        store.activeMachineId = machine.profileId
+        txtProvidersHeader.text = machine.name.uppercase()
+        rebuildProviderList()
+        showScreen(ScreenMode.PROVIDERS)
+        connectLiveSocket(machine.profileId)
+    }
+
+    private fun rebuildProviderList() {
+        val mId = selectedMachineId ?: return
+        val mAgents = allFleetAgents.filter { it.machineId == mId }
+        val grouped = mAgents.groupBy { it.provider }
+
+        val order = listOf("antigravity", "claude_code", "generic_cli", "webhook")
+        val providerKeys = (order.filter { grouped.containsKey(it) } + grouped.keys.filterNot { it in order }).distinct()
+
+        val rows = providerKeys.map { prov ->
+            val list = grouped[prov].orEmpty()
+            val runCnt = list.count { it.status == "running" }
+            val (displayName, accent) = when (prov) {
+                "antigravity" -> "Antigravity" to 0xFF38BDF8.toInt()
+                "claude_code" -> "Claude Code" to 0xFFE07A5F.toInt()
+                "generic_cli" -> "CLI Agents" to 0xFFA78BFA.toInt()
+                "webhook" -> "Webhooks" to 0xFFF59E0B.toInt()
+                else -> prov.uppercase() to 0xFF8E95A8.toInt()
+            }
+            val latest = list.firstOrNull()
+            val dot = if (runCnt > 0) 0xFFFE5000.toInt() else accent
+            MenuRow(
+                id = prov,
+                badge = providerLabel(prov),
+                badgeColor = accent,
+                title = displayName,
+                subtitle = if (runCnt > 0) "$runCnt running · ${list.size} total" else "${list.size} sessions",
+                preview = latest?.let { it.activeCommand?.let { c -> "▶ $c" } ?: it.name }.orEmpty(),
+                countLabel = "${list.size}",
+                dotColor = dot,
+            )
+        }
+        providerAdapter.submit(rows)
+    }
+
+    private fun openProviderSessions(provider: String) {
+        selectedProvider = provider
+        txtSessionsHeader.text = "${providerLabel(provider)} · ${(selectedMachineName ?: "").uppercase()}"
+        rebuildSessionsList()
+        showScreen(ScreenMode.AGENTS)
+    }
+
+    private fun rebuildSessionsList() {
+        val mId = selectedMachineId
+        val prov = selectedProvider
+        val filtered = allFleetAgents.filter { a ->
+            (mId == null || a.machineId == mId) && (prov == null || a.provider == prov)
+        }
+        agentAdapter.submit(filtered)
+        txtEmptyAgents.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
+    }
+
     private fun openAgentDetail(agent: AgentSummary) {
-        val switched = activeAgent?.id != agent.id
+        val switched = activeAgent?.id != agent.id || activeAgent?.sourceProfileId != agent.sourceProfileId
         activeAgent = agent
+        if (agent.sourceProfileId.isNotBlank()) {
+            selectedProfileId = agent.sourceProfileId
+            store.activeMachineId = agent.sourceProfileId
+        }
         if (switched) {
             activityExpanded = false
             scrollActivityDrawer.visibility = View.GONE
@@ -795,7 +1067,7 @@ class MainActivity : AppCompatActivity() {
         bindApprovalCard(agent)
         bindRunningBanner(agent)
         showScreen(ScreenMode.DETAIL)
-        loadMessages(agent.id, autoScroll = true)
+        loadMessages(agent.id, agent.sourceProfileId, autoScroll = true)
         mainHandler.removeCallbacks(runningPollRunnable)
         mainHandler.postDelayed(runningPollRunnable, 2000L)
     }
@@ -876,11 +1148,11 @@ class MainActivity : AppCompatActivity() {
         return lm.findLastVisibleItemPosition() >= total - 2
     }
 
-    private fun loadMessages(agentId: String, autoScroll: Boolean = true) {
+    private fun loadMessages(agentId: String, profileId: String? = activeAgent?.sourceProfileId, autoScroll: Boolean = true) {
         val wasAtBottom = autoScroll || isTranscriptAtBottom()
         scope.launch {
             try {
-                val msgs = bridge.fetchMessages(agentId)
+                val msgs = bridge.fetchMessages(agentId, profileId)
                 val changed = transcriptAdapter.submit(msgs)
                 val grew = msgs.size != lastRenderedMsgCount
                 lastRenderedMsgCount = msgs.size
@@ -909,6 +1181,7 @@ class MainActivity : AppCompatActivity() {
         val photo = pendingPhotoJpeg ?: return
         val target = activeAgent ?: agentAdapter.focusedAgent() ?: return
         setPendingPhoto(null)
+        vuMeter.setLoading(true)
         txtPttTarget.text = "${providerLabel(target.provider)} · ${target.name.uppercase()}"
         txtPttStatus.text = "SENDING PHOTO..."
         txtPttSub.text = "Uploading over ${powerHelper.transportLabel()}..."
@@ -918,19 +1191,22 @@ class MainActivity : AppCompatActivity() {
                 val resp = bridge.sendTextPrompt(
                     agentId = target.id,
                     text = "",
+                    profileId = target.sourceProfileId,
                     speakReply = store.ttsEnabled,
                     imageJpeg = photo,
                 )
+                vuMeter.setLoading(false)
                 viewPttHud.visibility = View.GONE
-                val list = runCatching { bridge.fetchAgents() }.getOrNull()
+                val list = runCatching { bridge.fetchAgents(target.sourceProfileId) }.getOrNull()
                 val nextTarget = list?.find { it.id == resp.agentId } ?: target
-                if (list != null) agentAdapter.submit(list)
+                refreshAgents()
                 openAgentDetail(nextTarget)
                 if (store.ttsEnabled && resp.audioUrl != null) {
-                    val bytes = bridge.downloadAudio(resp.audioUrl)
+                    val bytes = bridge.downloadAudio(resp.audioUrl, target.sourceProfileId)
                     audioPlayer.playBytes(bytes)
                 }
             } catch (e: Exception) {
+                vuMeter.setLoading(false)
                 viewPttHud.visibility = View.GONE
                 Toast.makeText(this@MainActivity, e.message ?: "Photo send failed", Toast.LENGTH_LONG).show()
             }
@@ -1067,18 +1343,19 @@ class MainActivity : AppCompatActivity() {
                 val resp = bridge.sendVoice(
                     agentId = target.id,
                     wavBytes = wav,
+                    profileId = target.sourceProfileId,
                     imageJpeg = attachedPhoto,
                     speakReply = store.ttsEnabled,
                 )
                 mainHandler.removeCallbacks(pttStageRunnable)
                 vuMeter.setLoading(false)
                 viewPttHud.visibility = View.GONE
-                val list = runCatching { bridge.fetchAgents() }.getOrNull()
+                val list = runCatching { bridge.fetchAgents(target.sourceProfileId) }.getOrNull()
                 val nextTarget = list?.find { it.id == resp.agentId } ?: target
-                if (list != null) agentAdapter.submit(list)
+                refreshAgents()
                 openAgentDetail(nextTarget)
                 if (store.ttsEnabled && resp.audioUrl != null) {
-                    val bytes = bridge.downloadAudio(resp.audioUrl)
+                    val bytes = bridge.downloadAudio(resp.audioUrl, target.sourceProfileId)
                     audioPlayer.playBytes(bytes)
                 }
             } catch (e: Exception) {
@@ -1094,6 +1371,49 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateCameraModeButtons() {
+        val activeBg = R.drawable.bg_pill_orange
+        val idleBg = R.drawable.bg_pill_dark
+        val primaryCol = ContextCompat.getColor(this, R.color.r1_text_primary)
+        val mutedCol = ContextCompat.getColor(this, R.color.r1_text_secondary)
+
+        btnModePhoto.setBackgroundResource(if (cameraPurpose == CameraPurpose.ATTACH_PHOTO) activeBg else idleBg)
+        btnModePhoto.setTextColor(if (cameraPurpose == CameraPurpose.ATTACH_PHOTO) primaryCol else mutedCol)
+
+        btnModeWebcam.setBackgroundResource(if (cameraPurpose == CameraPurpose.LIVE_WEBCAM) activeBg else idleBg)
+        btnModeWebcam.setTextColor(if (cameraPurpose == CameraPurpose.LIVE_WEBCAM) primaryCol else mutedCol)
+
+        btnModeQr.setBackgroundResource(if (cameraPurpose == CameraPurpose.QR_PAIR) activeBg else idleBg)
+        btnModeQr.setTextColor(if (cameraPurpose == CameraPurpose.QR_PAIR) primaryCol else mutedCol)
+    }
+
+    private fun pushWebcamFrameNow(forceToast: Boolean = false) {
+        if (webcamUploading) return
+        if (!store.isPaired()) return
+        val jpeg = cameraController.captureSnapshotJpeg(cameraTexture) ?: return
+        val angle = cameraController.getAngle()
+        val profileId = selectedProfileId ?: store.getActiveMachine()?.id
+        webcamUploading = true
+        scope.launch {
+            try {
+                val cnt = bridge.uploadWebcamFrame(jpeg, angle, 640, 480, profileId)
+                webcamFrameCount = cnt
+                if (screenMode == ScreenMode.CAMERA && cameraPurpose == CameraPurpose.LIVE_WEBCAM) {
+                    txtCameraBanner.text = "● LIVE WEBCAM · #$cnt · ${angle}° · ${powerHelper.transportLabel()}"
+                }
+                if (forceToast) {
+                    Toast.makeText(this@MainActivity, "Pushed frame #$cnt to bridge", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                if (screenMode == ScreenMode.CAMERA && cameraPurpose == CameraPurpose.LIVE_WEBCAM) {
+                    txtCameraBanner.text = "WEBCAM RETRYING · ${e.message?.take(28) ?: "offline"}"
+                }
+            } finally {
+                webcamUploading = false
+            }
+        }
+    }
+
     private fun openCamera(purpose: CameraPurpose) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED
@@ -1101,11 +1421,30 @@ class MainActivity : AppCompatActivity() {
             requestRuntimePermissions()
             return
         }
+        mainHandler.removeCallbacks(webcamStreamRunnable)
         cameraPurpose = purpose
-        txtCameraBanner.text =
-            if (purpose == CameraPurpose.QR_PAIR) "POINT AT PAIRING QR CODE" else "SNAP PHOTO FOR AGENT"
-        findViewById<View>(R.id.btnCamSnap).visibility =
-            if (purpose == CameraPurpose.ATTACH_PHOTO) View.VISIBLE else View.GONE
+        updateCameraModeButtons()
+
+        val snapBtn = findViewById<TextView>(R.id.btnCamSnap)
+        when (purpose) {
+            CameraPurpose.QR_PAIR -> {
+                txtCameraBanner.text = "POINT AT PAIRING QR CODE"
+                snapBtn.visibility = View.GONE
+            }
+            CameraPurpose.ATTACH_PHOTO -> {
+                txtCameraBanner.text = "SNAP PHOTO FOR AGENT"
+                snapBtn.text = "SNAP"
+                snapBtn.visibility = View.VISIBLE
+            }
+            CameraPurpose.LIVE_WEBCAM -> {
+                webcamFrameCount = 0
+                txtCameraBanner.text = "● STARTING LIVE WEBCAM..."
+                snapBtn.text = "PUSH NOW"
+                snapBtn.visibility = View.VISIBLE
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                connectLiveSocket(selectedProfileId)
+            }
+        }
         showScreen(ScreenMode.CAMERA)
 
         val qrHandler: ((String) -> Unit)? = if (purpose == CameraPurpose.QR_PAIR) {
@@ -1118,21 +1457,24 @@ class MainActivity : AppCompatActivity() {
                             scope.launch {
                                 try {
                                     val claimed = bridge.claimSecurePairing(payload)
-                                    store.primaryUrl = payload.url
-                                    store.fallbackUrl = payload.fallbackUrl.orEmpty()
-                                    store.authToken = claimed.token
-                                    store.deviceId = claimed.deviceId
-                                    store.bridgeName = claimed.bridgeName
+                                    val profile = store.upsertMachine(
+                                        name = claimed.bridgeName,
+                                        primaryUrl = payload.url,
+                                        fallbackUrl = payload.fallbackUrl.orEmpty(),
+                                        authToken = claimed.token,
+                                        deviceId = claimed.deviceId,
+                                    )
                                     store.zeroKeyMode = claimed.zeroKeyMode
                                     store.saveProviderKeys(claimed.apiKeys)
+                                    selectedProfileId = profile.id
                                     val modeMsg = if (claimed.zeroKeyMode) "Zero-Key Mode" else "${claimed.apiKeys.size} keys vaulted"
                                     Toast.makeText(
                                         this@MainActivity,
-                                        "Paired to ${claimed.bridgeName} ($modeMsg)",
+                                        "Paired ${claimed.bridgeName} ($modeMsg)",
                                         Toast.LENGTH_LONG
                                     ).show()
                                     closeCamera()
-                                    showScreen(ScreenMode.AGENTS)
+                                    showScreen(ScreenMode.MACHINES)
                                     wakeNetworkAndSync()
                                 } catch (e: Exception) {
                                     Toast.makeText(
@@ -1144,13 +1486,16 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                         } else {
-                            store.primaryUrl = payload.url
-                            store.fallbackUrl = payload.fallbackUrl.orEmpty()
-                            store.authToken = payload.token.orEmpty()
-                            store.bridgeName = payload.name
-                            Toast.makeText(this, "Paired to ${payload.name}", Toast.LENGTH_SHORT).show()
+                            val profile = store.upsertMachine(
+                                name = payload.name,
+                                primaryUrl = payload.url,
+                                fallbackUrl = payload.fallbackUrl.orEmpty(),
+                                authToken = payload.token.orEmpty(),
+                            )
+                            selectedProfileId = profile.id
+                            Toast.makeText(this, "Paired ${payload.name}", Toast.LENGTH_SHORT).show()
                             closeCamera()
-                            showScreen(ScreenMode.AGENTS)
+                            showScreen(ScreenMode.MACHINES)
                             wakeNetworkAndSync()
                         }
                     }
@@ -1163,11 +1508,17 @@ class MainActivity : AppCompatActivity() {
             angle = CameraMotorController.ANGLE_REAR,
             qrCallback = qrHandler,
         )
+
+        if (purpose == CameraPurpose.LIVE_WEBCAM) {
+            mainHandler.postDelayed(webcamStreamRunnable, 900L)
+        }
     }
 
     private fun closeCamera() {
+        mainHandler.removeCallbacks(webcamStreamRunnable)
+        applyScreenTimeout(store.screenTimeoutIndex) // restore normal timeout after Webcam Mode
         cameraController.stopPreview(stowCamera = true)
-        showScreen(if (activeAgent != null) ScreenMode.DETAIL else ScreenMode.AGENTS)
+        showScreen(prevNonModalScreen)
     }
 
     private fun showManualPairDialog() {
@@ -1175,27 +1526,36 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 16, 24, 8)
         }
+        val nameInput = EditText(this).apply {
+            hint = "Machine name (e.g. Linux, MacBook)"
+        }
         val urlInput = EditText(this).apply {
-            hint = "https://... or http://192.168.x.x:8765"
-            setText(store.primaryUrl)
+            hint = "https://...trycloudflare.com or http://192.168.x.x:8765"
         }
         val tokenInput = EditText(this).apply {
-            hint = "Bearer token"
-            setText(store.authToken)
+            hint = "Bearer token (from config.yaml)"
         }
+        layout.addView(nameInput)
         layout.addView(urlInput)
         layout.addView(tokenInput)
 
         dialogShowing = true
         AlertDialog.Builder(this)
-            .setTitle("Manual Bridge Pair")
+            .setTitle("Add Machine Manually")
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
-                store.primaryUrl = urlInput.text.toString()
-                store.authToken = tokenInput.text.toString()
-                refreshSettingsLabels()
-                if (store.isPaired()) {
-                    showScreen(ScreenMode.AGENTS)
+                val url = urlInput.text.toString().trim()
+                val tok = tokenInput.text.toString().trim()
+                if (url.isNotBlank() && tok.isNotBlank()) {
+                    val profile = store.upsertMachine(
+                        name = nameInput.text.toString().trim().ifBlank { "Remote" },
+                        primaryUrl = url,
+                        fallbackUrl = "",
+                        authToken = tok,
+                    )
+                    selectedProfileId = profile.id
+                    refreshSettingsLabels()
+                    showScreen(ScreenMode.MACHINES)
                     wakeNetworkAndSync()
                 }
             }

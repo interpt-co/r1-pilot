@@ -121,7 +121,27 @@ async def start_cloudflare_quick_tunnel(port: int, timeout: float = 20.0) -> Clo
         line = line_bytes.decode(errors="ignore")
         match = pattern.search(line)
         if match:
-            return CloudflareTunnel(process=proc, public_url=match.group(0))
+            public_url = match.group(0)
+            # Wait briefly for Cloudflare quick-tunnel DNS & edge routing to become reachable
+            # so scanning the QR immediately over 4G LTE / Wi-Fi doesn't hit NXDOMAIN/502.
+            await _wait_for_tunnel_ready(public_url, port=port, timeout=10.0)
+            return CloudflareTunnel(process=proc, public_url=public_url)
 
     proc.terminate()
     raise RuntimeError("Timed out waiting for Cloudflare quick tunnel URL")
+
+
+async def _wait_for_tunnel_ready(public_url: str, port: int, timeout: float = 10.0) -> None:
+    import httpx
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        try:
+            async with httpx.AsyncClient(timeout=2.5) as client:
+                resp = await client.get(f"{public_url}/health")
+                if resp.status_code == 200:
+                    return
+        except Exception:
+            pass
+        await asyncio.sleep(0.75)
