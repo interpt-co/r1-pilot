@@ -64,6 +64,7 @@ echo "==> Silencing PHH Superuser grant toasts & locking edge-swipe system bars.
 adb shell appops set me.phh.superuser TOAST_WINDOW deny 2>/dev/null || true
 adb shell settings put global heads_up_notifications_enabled 0 || true
 adb shell settings put secure immersive_mode_confirmations confirmed || true
-adb shell settings put global policy_control immersive.full=* || true
+adb shell settings put global policy_control 'immersive.full=*' || true
+adb shell cmd statusbar send-disable-flag statusbar-expansion notification-peek home recents search 2>/dev/null || true
 
 echo "Battery optimization profile applied!"

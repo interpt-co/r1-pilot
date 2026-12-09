@@ -507,7 +507,8 @@ class MainActivity : AppCompatActivity() {
                     "appops set me.phh.superuser TOAST_WINDOW deny",
                     "settings put global heads_up_notifications_enabled 0",
                     "settings put secure immersive_mode_confirmations confirmed",
-                    "settings put global policy_control immersive.full=*",
+                    "settings put global policy_control 'immersive.full=*'",
+                    "cmd statusbar send-disable-flag statusbar-expansion notification-peek home recents search",
                 ).joinToString("; ")
                 Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
             }
