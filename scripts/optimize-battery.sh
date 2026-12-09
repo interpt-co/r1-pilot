@@ -60,4 +60,10 @@ done
 echo "==> Limiting background process cap..."
 adb shell settings put global background_process_limit 2 || true
 
+echo "==> Silencing PHH Superuser grant toasts & locking edge-swipe system bars..."
+adb shell appops set me.phh.superuser TOAST_WINDOW deny 2>/dev/null || true
+adb shell settings put global heads_up_notifications_enabled 0 || true
+adb shell settings put secure immersive_mode_confirmations confirmed || true
+adb shell settings put global policy_control immersive.full=* || true
+
 echo "Battery optimization profile applied!"

@@ -145,6 +145,20 @@ def cmd_app(args: argparse.Namespace) -> int:
     return launch_desktop_app(port=args.port, enable_tunnel=args.tunnel == "cloudflare")
 
 
+def cmd_sidecar_relay(_args: argparse.Namespace) -> int:
+    from .sidecar import run_sidecar_relay
+
+    return asyncio.run(run_sidecar_relay())
+
+
+def cmd_install_sidecar(_args: argparse.Namespace) -> int:
+    from .sidecar import install_antigravity_sidecar
+
+    path = install_antigravity_sidecar()
+    print(f"Installed & enabled Antigravity sidecar: {path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="r1-pilot",
@@ -192,6 +206,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_app.add_argument("--port", type=int, default=None, help="Bind port (default: 8765)")
     p_app.add_argument("--tunnel", choices=["none", "cloudflare"], default="none")
     p_app.set_defaults(func=cmd_app)
+
+    p_relay = sub.add_parser("sidecar-relay", help="Run the Antigravity sidecar relay (managed by Antigravity)")
+    p_relay.set_defaults(func=cmd_sidecar_relay)
+
+    p_inst_sc = sub.add_parser("install-sidecar", help="Install & enable the official Antigravity sidecar")
+    p_inst_sc.set_defaults(func=cmd_install_sidecar)
 
     return parser
 

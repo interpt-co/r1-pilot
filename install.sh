@@ -35,6 +35,10 @@ if [ -x "$SCRIPT_DIR/scripts/build-desktop-app.sh" ]; then
   "$SCRIPT_DIR/scripts/build-desktop-app.sh" || true
 fi
 
+if [ -d "$HOME/.gemini/config" ]; then
+  "$BIN_DIR/r1-pilot" install-sidecar || true
+fi
+
 echo ""
 echo "Installed r1-pilot to: $BIN_DIR/r1-pilot"
 case ":$PATH:" in

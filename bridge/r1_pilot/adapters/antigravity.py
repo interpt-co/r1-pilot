@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,11 +29,16 @@ from ..protocol import (
     MessageRole,
     ToolActivity,
 )
+from ..sidecar import call_sidecar_relay
 from .base import AgentAdapter
 
 logger = logging.getLogger("r1_pilot.adapters.antigravity")
 
 _HIDDEN_TOOLS = {"update_focus", "update_steps"}
+_SYS_MSG_RE = re.compile(
+    r"\[Message\][^\n]*?content=(.+?)(?:\n</SYSTEM_MESSAGE>|\Z)",
+    re.DOTALL,
+)
 
 
 def _unquote_arg(val: Any) -> str:
@@ -60,6 +66,7 @@ class AntigravityAdapter(AgentAdapter):
     ):
         self._ls_address = ls_address
         self._csrf_token = csrf_token
+        self._sidecar_project_id: str | None = None
         self.app_data_dir = app_data_dir or Path(
             os.environ.get("ANTIGRAVITY_APP_DATA_DIR", str(Path.home() / ".gemini/antigravity"))
         )
@@ -75,10 +82,22 @@ class AntigravityAdapter(AgentAdapter):
         return self._csrf_token or os.environ.get("ANTIGRAVITY_CSRF_TOKEN")
 
     def _project_id(self) -> str | None:
-        return os.environ.get("ANTIGRAVITY_PROJECT_ID")
+        return os.environ.get("ANTIGRAVITY_PROJECT_ID") or self._sidecar_project_id
 
     def _has_live_api(self) -> bool:
         return bool(self._address() and self._token())
+
+    async def _refresh_env_from_sidecar(self) -> None:
+        if self._has_live_api():
+            return
+        resp = await call_sidecar_relay({"op": "env"}, timeout=2.0)
+        if resp and resp.get("ok"):
+            if resp.get("ls_address"):
+                self._ls_address = str(resp["ls_address"])
+            if resp.get("csrf_token"):
+                self._csrf_token = str(resp["csrf_token"])
+            if resp.get("project_id"):
+                self._sidecar_project_id = str(resp["project_id"])
 
     async def is_available(self) -> bool:
         return self._has_live_api() or (self.app_data_dir / "brain").exists()
@@ -165,6 +184,26 @@ class AntigravityAdapter(AgentAdapter):
                     )
                 continue
 
+            # 1b. Fallback: render non-sidecar `agentapi send-message` self-messages as user turns on R1
+            if ev_type == "SYSTEM_MESSAGE" and f"sender={conv_id}" in raw_content:
+                m_sys = _SYS_MSG_RE.search(raw_content)
+                if m_sys:
+                    clean_text, media = clean_display_text_and_extract_media(
+                        m_sys.group(1).strip(), is_user=True
+                    )
+                    if clean_text or media:
+                        messages.append(
+                            AgentMessage(
+                                id=f"{conv_id}-{obj.get('step_index', idx)}",
+                                role=MessageRole.USER,
+                                text=clean_text or "[Photo attached]",
+                                timestamp=ts,
+                                has_image=any(m.kind == "image" for m in media),
+                                media=media,
+                            )
+                        )
+                continue
+
             # 2. Planner responses: keep chat feed clean (prose + media), put tool calls in top activity drawer
             if ev_type == "PLANNER_RESPONSE":
                 clean_text, media = clean_display_text_and_extract_media(raw_content, is_user=False)
@@ -247,6 +286,7 @@ class AntigravityAdapter(AgentAdapter):
         return name.replace("_", " "), ""
 
     async def list_agents(self) -> list[AgentSummary]:
+        await self._refresh_env_from_sidecar()
         if self._has_live_api():
             try:
                 data = await self._rpc("ListConversations", {"pageSize": 20, "includeArchived": False})
@@ -386,56 +426,77 @@ class AntigravityAdapter(AgentAdapter):
             )
         conv_id = self._strip_prefix(agent_id)
         agentapi = self._agentapi_binary()
+        await self._refresh_env_from_sidecar()
 
-        # 1. Preferred: send directly into the SAME existing Antigravity conversation via official `agentapi`!
-        if conv_id and conv_id != "new" and agentapi:
+        # 1. Preferred: send directly into the SAME existing Antigravity conversation as a genuine
+        #    USER message via our official Antigravity sidecar relay (`agentapi send-message --as-user`),
+        #    so it appears in BOTH the Antigravity app UI and the R1 conversation view!
+        if conv_id and conv_id != "new":
             prev_msgs, _, _ = self._parse_transcript(conv_id)
             prev_assistant_count = sum(1 for m in prev_msgs if m.role == MessageRole.ASSISTANT and m.text)
 
-            # Try --as-user first (supported in sidecar mode), fallback to standard send-message into same conv
-            proc = await asyncio.create_subprocess_exec(
-                agentapi,
-                "send-message",
-                "--as-user",
-                conv_id,
-                prompt_text,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            delivered = False
+            relay_resp = await call_sidecar_relay(
+                {"op": "send_as_user", "conversation_id": conv_id, "text": prompt_text},
+                timeout=20.0,
             )
-            stdout, stderr = await proc.communicate()
-            if proc.returncode != 0:
-                proc2 = await asyncio.create_subprocess_exec(
+            if relay_resp and relay_resp.get("ok"):
+                delivered = True
+                logger.info("Delivered R1 prompt as user via Antigravity sidecar to %s", conv_id)
+            elif relay_resp:
+                logger.warning("Sidecar send_as_user returned error: %s", relay_resp.get("error"))
+
+            if not delivered and agentapi:
+                proc = await asyncio.create_subprocess_exec(
                     agentapi,
                     "send-message",
-                    "--title",
-                    "Voice Prompt",
+                    "--as-user",
                     conv_id,
                     prompt_text,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout2, stderr2 = await proc2.communicate()
-                if proc2.returncode != 0:
-                    err = (stderr2 or stdout2 or stderr or stdout).decode(errors="ignore").strip()
-                    raise RuntimeError(f"agentapi send-message failed: {err}")
+                stdout, stderr = await proc.communicate()
+                if proc.returncode == 0:
+                    delivered = True
+                else:
+                    proc2 = await asyncio.create_subprocess_exec(
+                        agentapi,
+                        "send-message",
+                        "--title",
+                        "Voice Prompt",
+                        conv_id,
+                        prompt_text,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    stdout2, stderr2 = await proc2.communicate()
+                    if proc2.returncode != 0:
+                        err = (stderr2 or stdout2 or stderr or stdout).decode(errors="ignore").strip()
+                        raise RuntimeError(f"agentapi send-message failed: {err}")
+                    delivered = True
 
-            self._last_created_ids[agent_id] = agent_id
+            if delivered:
+                self._last_created_ids[agent_id] = agent_id
 
-            # Wait briefly for Antigravity to finish the turn and return the assistant reply for TTS
-            for _ in range(30):
-                await asyncio.sleep(1.5)
-                try:
-                    status_obj = await self._rpc("GetConversation", {"conversationId": conv_id})
-                    state = status_obj.get("state") or {}
-                    msgs, _, _ = self._parse_transcript(conv_id)
-                    assistant_msgs = [m for m in msgs if m.role == MessageRole.ASSISTANT and m.text]
-                    if state.get("runState") == "RUN_STATE_IDLE" and len(assistant_msgs) > prev_assistant_count:
-                        return assistant_msgs[-1].text
-                except Exception as exc:
-                    logger.debug("Polling Antigravity conversation %s failed: %s", conv_id, exc)
-                    break
+                # Wait briefly for Antigravity to finish a quick turn and return the assistant reply for TTS
+                for _ in range(18):
+                    await asyncio.sleep(1.2)
+                    try:
+                        msgs, _, _ = self._parse_transcript(conv_id)
+                        assistant_msgs = [m for m in msgs if m.role == MessageRole.ASSISTANT and m.text]
+                        if self._has_live_api():
+                            status_obj = await self._rpc("GetConversation", {"conversationId": conv_id})
+                            state = status_obj.get("state") or {}
+                            if state.get("runState") == "RUN_STATE_IDLE" and len(assistant_msgs) > prev_assistant_count:
+                                return assistant_msgs[-1].text
+                        elif len(assistant_msgs) > prev_assistant_count:
+                            return assistant_msgs[-1].text
+                    except Exception as exc:
+                        logger.debug("Polling Antigravity conversation %s failed: %s", conv_id, exc)
+                        break
 
-            return "Sent to Antigravity."
+                return "Sent to Antigravity."
 
         # 2. Fallback / new conversation: create via ConversationService
         body: dict[str, Any] = {

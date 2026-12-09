@@ -81,6 +81,7 @@ class CameraMotorController(private val context: Context) {
     }
 
     fun stow() {
+        if (currentAngle == ANGLE_STOWED) return
         rotateMotor(ANGLE_STOWED)
     }
 

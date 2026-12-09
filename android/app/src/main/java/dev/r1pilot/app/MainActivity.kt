@@ -7,9 +7,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -30,6 +32,7 @@ import android.widget.VideoView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -139,6 +142,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private var pttStartMs = 0L
+    private var dialogShowing = false
+    private val pttStageRunnable = Runnable {
+        if (viewPttHud.visibility == View.VISIBLE && pttStartMs == 0L) {
+            txtPttStatus.text = "SENDING TO AGENT..."
+            txtPttSub.text = "Waiting for reply over ${powerHelper.transportLabel()}..."
+        }
+    }
     private val pttTimerRunnable = object : Runnable {
         override fun run() {
             if (viewPttHud.visibility == View.VISIBLE && pttStartMs > 0L) {
@@ -182,6 +192,7 @@ class MainActivity : AppCompatActivity() {
         setupInputController()
         setupButtons()
         applyDisplayPreferences()
+        applyDedicatedR1SystemTweaksOnce()
         requestRuntimePermissions()
 
         if (!store.isPaired()) {
@@ -444,16 +455,63 @@ class MainActivity : AppCompatActivity() {
         return super.onGenericMotionEvent(event)
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) enableImmersiveFullscreen()
-    }
-
     private fun enableImmersiveFullscreen() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val ctrl = WindowInsetsControllerCompat(window, window.decorView)
-        ctrl.hide(WindowInsetsCompat.Type.systemBars())
-        ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val hideBars = {
+            val ctrl = WindowInsetsControllerCompat(window, window.decorView)
+            ctrl.hide(WindowInsetsCompat.Type.systemBars())
+            ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        hideBars()
+        // Immediately re-hide system bars if a top swipe-down or bottom swipe-up tries to reveal them
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+            if (insets.isVisible(WindowInsetsCompat.Type.statusBars()) ||
+                insets.isVisible(WindowInsetsCompat.Type.navigationBars())
+            ) {
+                view.post { hideBars() }
+            }
+            WindowInsetsCompat.CONSUMED
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.decorView.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                if (v.width > 0 && v.height > 0) {
+                    val edge = (48 * resources.displayMetrics.density).toInt()
+                    v.systemGestureExclusionRects = listOf(
+                        Rect(0, 0, v.width, edge),
+                        Rect(0, (v.height - edge).coerceAtLeast(0), v.width, v.height),
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            val ctrl = WindowInsetsControllerCompat(window, window.decorView)
+            ctrl.hide(WindowInsetsCompat.Type.systemBars())
+        } else if (isActivityForeground && !dialogShowing) {
+            // Immediately snap shut notification shade if an edge swipe momentarily pulled focus
+            Thread {
+                runCatching {
+                    Runtime.getRuntime().exec(arrayOf("su", "-c", "cmd statusbar collapse"))
+                }
+            }.start()
+        }
+    }
+
+    private fun applyDedicatedR1SystemTweaksOnce() {
+        Thread {
+            runCatching {
+                val cmd = listOf(
+                    "appops set me.phh.superuser TOAST_WINDOW deny",
+                    "settings put global heads_up_notifications_enabled 0",
+                    "settings put secure immersive_mode_confirmations confirmed",
+                    "settings put global policy_control immersive.full=*",
+                ).joinToString("; ")
+                Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
+            }
+        }.start()
     }
 
     private fun providerLabel(provider: String?): String = when (provider) {
@@ -898,6 +956,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         audioPlayer.stop()
+        mainHandler.removeCallbacks(pttStageRunnable)
         vuMeter.reset()
         txtPttTarget.text = "${providerLabel(target.provider)} · ${target.name.uppercase()}"
         pttStartMs = System.currentTimeMillis()
@@ -912,13 +971,16 @@ class MainActivity : AppCompatActivity() {
     private fun finishPttCapture() {
         pttStartMs = 0L
         mainHandler.removeCallbacks(pttTimerRunnable)
+        mainHandler.removeCallbacks(pttStageRunnable)
         val wav = voiceRecorder.stopAndBuildWav()
         if (wav == null) {
+            vuMeter.setLoading(false)
             viewPttHud.visibility = View.GONE
             return
         }
         val target = activeAgent ?: agentAdapter.focusedAgent()
         if (target == null) {
+            vuMeter.setLoading(false)
             viewPttHud.visibility = View.GONE
             return
         }
@@ -926,8 +988,10 @@ class MainActivity : AppCompatActivity() {
         val attachedPhoto = pendingPhotoJpeg
         setPendingPhoto(null)
 
-        txtPttStatus.setText(R.string.thinking)
-        txtPttSub.text = "Sending over ${powerHelper.transportLabel()}..."
+        vuMeter.setLoading(true)
+        txtPttStatus.text = "TRANSCRIBING..."
+        txtPttSub.text = "Processing voice over ${powerHelper.transportLabel()}..."
+        mainHandler.postDelayed(pttStageRunnable, 2200L)
 
         scope.launch {
             try {
@@ -937,6 +1001,8 @@ class MainActivity : AppCompatActivity() {
                     imageJpeg = attachedPhoto,
                     speakReply = store.ttsEnabled,
                 )
+                mainHandler.removeCallbacks(pttStageRunnable)
+                vuMeter.setLoading(false)
                 viewPttHud.visibility = View.GONE
                 val list = runCatching { bridge.fetchAgents() }.getOrNull()
                 val nextTarget = list?.find { it.id == resp.agentId } ?: target
@@ -947,6 +1013,8 @@ class MainActivity : AppCompatActivity() {
                     audioPlayer.playBytes(bytes)
                 }
             } catch (e: Exception) {
+                mainHandler.removeCallbacks(pttStageRunnable)
+                vuMeter.setLoading(false)
                 viewPttHud.visibility = View.GONE
                 Toast.makeText(
                     this@MainActivity,
@@ -1049,6 +1117,7 @@ class MainActivity : AppCompatActivity() {
         layout.addView(urlInput)
         layout.addView(tokenInput)
 
+        dialogShowing = true
         AlertDialog.Builder(this)
             .setTitle("Manual Bridge Pair")
             .setView(layout)
@@ -1062,6 +1131,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton("Cancel", null)
+            .setOnDismissListener { dialogShowing = false }
             .show()
     }
 }
