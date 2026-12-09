@@ -90,5 +90,15 @@ class SettingsStore(context: Context) {
         }
         set(value) = prefs.edit().putString("power_profile", value.name).apply()
 
+    /** Display brightness percentage (5..100). */
+    var brightnessPercent: Int
+        get() = prefs.getInt("brightness_pct", 35).coerceIn(5, 100)
+        set(value) = prefs.edit().putInt("brightness_pct", value.coerceIn(5, 100)).apply()
+
+    /** Display timeout preset index: 0=5s, 1=10s, 2=15s, 3=20s, 4=30s, 5=1m, 6=2m, 7=5m, 8=ALWAYS ON. */
+    var screenTimeoutIndex: Int
+        get() = prefs.getInt("screen_timeout_idx", 3).coerceIn(0, 8)
+        set(value) = prefs.edit().putInt("screen_timeout_idx", value.coerceIn(0, 8)).apply()
+
     fun isPaired(): Boolean = primaryUrl.isNotBlank() && authToken.isNotBlank()
 }

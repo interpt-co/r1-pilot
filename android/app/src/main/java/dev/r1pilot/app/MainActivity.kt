@@ -18,10 +18,12 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
+import android.view.WindowManager
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import android.widget.VideoView
@@ -97,7 +99,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtBridgeUrl: TextView
     private lateinit var btnPowerProfile: TextView
     private lateinit var btnTtsToggle: TextView
+    private lateinit var txtBrightnessVal: TextView
+    private lateinit var seekBrightness: SeekBar
     private lateinit var txtVolPct: TextView
+    private lateinit var seekVolume: SeekBar
+    private lateinit var txtTimeoutVal: TextView
+    private lateinit var seekTimeout: SeekBar
     private lateinit var btnCalibratePtt: TextView
     private lateinit var cameraTexture: TextureView
     private lateinit var txtCameraBanner: TextView
@@ -174,6 +181,7 @@ class MainActivity : AppCompatActivity() {
         setupLists()
         setupInputController()
         setupButtons()
+        applyDisplayPreferences()
         requestRuntimePermissions()
 
         if (!store.isPaired()) {
@@ -202,7 +210,12 @@ class MainActivity : AppCompatActivity() {
         txtBridgeUrl = findViewById(R.id.txtBridgeUrl)
         btnPowerProfile = findViewById(R.id.btnPowerProfile)
         btnTtsToggle = findViewById(R.id.btnTtsToggle)
+        txtBrightnessVal = findViewById(R.id.txtBrightnessVal)
+        seekBrightness = findViewById(R.id.seekBrightness)
         txtVolPct = findViewById(R.id.txtVolPct)
+        seekVolume = findViewById(R.id.seekVolume)
+        txtTimeoutVal = findViewById(R.id.txtTimeoutVal)
+        seekTimeout = findViewById(R.id.seekTimeout)
         btnCalibratePtt = findViewById(R.id.btnCalibratePtt)
         cameraTexture = findViewById(R.id.cameraTexture)
         txtCameraBanner = findViewById(R.id.txtCameraBanner)
@@ -301,8 +314,7 @@ class MainActivity : AppCompatActivity() {
             store.ttsEnabled = !store.ttsEnabled
             refreshSettingsLabels()
         }
-        findViewById<View>(R.id.btnVolDown).setOnClickListener { adjustSpeakerVolume(-2) }
-        findViewById<View>(R.id.btnVolUp).setOnClickListener { adjustSpeakerVolume(2) }
+        setupHardwareSliders()
         findViewById<View>(R.id.btnCamFront).setOnClickListener {
             cameraController.rotateMotor(CameraMotorController.ANGLE_FRONT)
         }
@@ -526,23 +538,114 @@ class MainActivity : AppCompatActivity() {
         if (mode == ScreenMode.SETTINGS) refreshSettingsLabels()
     }
 
-    private fun adjustSpeakerVolume(step: Int) {
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val next = (cur + step).coerceIn(0, max)
-        am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-        refreshSettingsLabels()
+    companion object {
+        // Preset steps: 5s -> 10s -> 15s -> 20s -> 30s -> 1m -> 2m -> 5m -> ALWAYS ON
+        private val TIMEOUT_LABELS = arrayOf("5s", "10s", "15s", "20s", "30s", "1m", "2m", "5m", "ALWAYS ON")
+        private val TIMEOUT_MS = intArrayOf(5_000, 10_000, 15_000, 20_000, 30_000, 60_000, 120_000, 300_000, -1)
+    }
+
+    private fun setupHardwareSliders() {
+        seekBrightness.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val pct = (progress + 5).coerceIn(5, 100)
+                txtBrightnessVal.text = "$pct%"
+                if (fromUser) {
+                    applyWindowBrightness(pct)
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                val pct = ((sb?.progress ?: 30) + 5).coerceIn(5, 100)
+                store.brightnessPercent = pct
+                applySystemBrightness(pct)
+            }
+        })
+
+        seekVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                txtVolPct.text = "$progress%"
+                if (fromUser) {
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                    val target = ((progress * max) / 100f).toInt().coerceIn(0, max)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+            override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+        })
+
+        seekTimeout.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val idx = progress.coerceIn(0, TIMEOUT_LABELS.lastIndex)
+                txtTimeoutVal.text = TIMEOUT_LABELS[idx]
+                if (fromUser) {
+                    store.screenTimeoutIndex = idx
+                    applyScreenTimeout(idx)
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+            override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+        })
+    }
+
+    private fun applyDisplayPreferences() {
+        applyWindowBrightness(store.brightnessPercent)
+        applyScreenTimeout(store.screenTimeoutIndex)
+    }
+
+    private fun applyWindowBrightness(pct: Int) {
+        val lp = window.attributes
+        lp.screenBrightness = (pct / 100f).coerceIn(0.05f, 1.0f)
+        window.attributes = lp
+    }
+
+    private fun applySystemBrightness(pct: Int) {
+        val level = ((pct * 255) / 100).coerceIn(12, 255)
+        Thread {
+            runCatching {
+                Runtime.getRuntime().exec(
+                    arrayOf("su", "-c", "settings put system screen_brightness_mode 0; settings put system screen_brightness $level")
+                )
+            }
+        }.start()
+    }
+
+    private fun applyScreenTimeout(idx: Int) {
+        val ms = TIMEOUT_MS[idx.coerceIn(0, TIMEOUT_MS.lastIndex)]
+        if (ms < 0) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            Thread {
+                runCatching {
+                    Runtime.getRuntime().exec(
+                        arrayOf("su", "-c", "settings put system screen_off_timeout $ms")
+                    )
+                }
+            }.start()
+        }
     }
 
     private fun refreshSettingsLabels() {
         txtBridgeUrl.text = if (store.isPaired()) store.primaryUrl else "Not paired"
         btnPowerProfile.text = store.powerProfile.label
         btnTtsToggle.text = if (store.ttsEnabled) "SPEAKER TTS: ON" else "SPEAKER TTS: OFF"
+
+        val bPct = store.brightnessPercent
+        txtBrightnessVal.text = "$bPct%"
+        seekBrightness.progress = (bPct - 5).coerceIn(0, 95)
+
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val pct = (am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100) / max
-        txtVolPct.text = "$pct%"
+        val volPct = (am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100) / max
+        txtVolPct.text = "$volPct%"
+        seekVolume.progress = volPct.coerceIn(0, 100)
+
+        val tIdx = store.screenTimeoutIndex
+        txtTimeoutVal.text = TIMEOUT_LABELS[tIdx]
+        seekTimeout.progress = tIdx
+
         val ptt = store.customPttKeyCode
         btnCalibratePtt.text = if (ptt > 0) "BIND PTT KEY: #$ptt" else "BIND PTT KEY: AUTO"
     }
