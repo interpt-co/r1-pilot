@@ -146,9 +146,9 @@ async def _wait_for_tunnel_ready(public_url: str, port: int, timeout: float = 10
     while loop.time() < deadline:
         try:
             async with httpx.AsyncClient(timeout=2.5) as client:
-                resp = await client.get(f"{public_url}/health")
+                resp = await client.get(f"{public_url}/api/health")
                 if resp.status_code == 200:
                     return
         except Exception:
             pass
-        await asyncio.sleep(0.75)
+        await asyncio.sleep(0.5)

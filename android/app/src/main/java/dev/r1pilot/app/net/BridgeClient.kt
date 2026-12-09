@@ -2,6 +2,7 @@ package dev.r1pilot.app.net
 
 import android.os.Build
 import android.util.Base64
+import android.util.Log
 import dev.r1pilot.app.data.MachineProfile
 import dev.r1pilot.app.data.SettingsStore
 import kotlinx.coroutines.Dispatchers
@@ -393,20 +394,26 @@ class BridgeClient(private val store: SettingsStore) {
                 qr.url.trimEnd('/').takeIf { it.isNotBlank() },
                 qr.fallbackUrl?.trimEnd('/')?.takeIf { it.isNotBlank() && it != qr.url.trimEnd('/') }
             )
+            val pairClient = client.newBuilder()
+                .connectTimeout(4, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .build()
             var rawResp: String? = null
             val errors = mutableListOf<String>()
 
             // Up to 2 attempts in case a freshly started Cloudflare Quick Tunnel is still propagating DNS
             outer@ for (attempt in 1..2) {
                 for (base in candidates) {
+                    Log.i("R1PilotPair", "Attempt $attempt claiming QR at $base/api/pair/claim")
                     val req = Request.Builder()
                         .url("$base/api/pair/claim")
                         .post(bodyJson.toRequestBody("application/json".toMediaType()))
                         .build()
                     try {
-                        client.newCall(req).execute().use { resp ->
+                        pairClient.newCall(req).execute().use { resp ->
                             val text = resp.body?.string().orEmpty()
                             if (!resp.isSuccessful) {
+                                Log.w("R1PilotPair", "Claim HTTP ${resp.code} from $base: $text")
                                 if (resp.code in 400..499) {
                                     throw ServerHttpException(resp.code, "HTTP ${resp.code}: $text")
                                 }
@@ -418,17 +425,18 @@ class BridgeClient(private val store: SettingsStore) {
                     } catch (e: ServerHttpException) {
                         throw e
                     } catch (e: Exception) {
+                        Log.w("R1PilotPair", "Failed $base (attempt $attempt): ${e.javaClass.simpleName}: ${e.message}")
                         if (attempt == 2) {
-                            val shortErr = e.javaClass.simpleName + ": " + (e.message?.take(55) ?: "failed")
-                            errors.add("$base -> $shortErr")
+                            val shortErr = e.javaClass.simpleName + ": " + (e.message?.take(60) ?: "failed")
+                            errors.add("$base\n  -> $shortErr")
                         }
                     }
                 }
-                if (attempt == 1) Thread.sleep(1500L)
+                if (attempt == 1) Thread.sleep(1000L)
             }
 
             val envelopeStr = rawResp ?: throw IOException(
-                "Could not reach bridge (${errors.joinToString("; ")}). On Linux, enable 4G LTE Tunnel or allow port 8765."
+                "Could not reach bridge:\n${errors.joinToString("\n")}\n\nCheck that 4G LTE Tunnel is enabled (green) on that machine, or allow port 8765."
             )
             val env = JSONObject(envelopeStr)
             val nonce = decodeBase64Url(env.getString("nonce"))

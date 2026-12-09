@@ -1607,12 +1607,15 @@ class MainActivity : AppCompatActivity() {
                                     showScreen(ScreenMode.MACHINES)
                                     wakeNetworkAndSync()
                                 } catch (e: Exception) {
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Pairing failed: ${e.message}",
-                                        Toast.LENGTH_LONG
-                                    ).show()
                                     closeCamera()
+                                    dialogShowing = true
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Pairing Failed")
+                                        .setMessage(e.message ?: "Could not reach bridge")
+                                        .setPositiveButton("Retry QR") { _, _ -> openCamera(CameraPurpose.QR_PAIR) }
+                                        .setNegativeButton("Close", null)
+                                        .setOnDismissListener { dialogShowing = false }
+                                        .show()
                                 }
                             }
                         } else {
