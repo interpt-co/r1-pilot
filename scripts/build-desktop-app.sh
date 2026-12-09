@@ -27,8 +27,9 @@ from pathlib import Path
 size = int(sys.argv[1])
 out_path = Path(sys.argv[2])
 
-# 2x supersampled authentic Rabbit R1 (1:1 luminous orange square, flush black screen,
-# black rotating camera eye + lens, iconic off-white ribbed scroll wheel, 4x4 speaker grille)
+# 2x supersampled photo-accurate Rabbit R1 (1:1 luminous orange square, huge flush left black screen,
+# embossed orange rotating camera housing with orange barrel, chrome-rimmed orange cylindrical scroll wheel,
+# slim metallic silver side PTT button, smooth clean orange bottom-right)
 ss = 2
 w = h = size * ss
 raw = bytearray(w * h * 4)
@@ -40,8 +41,30 @@ def in_rrect(x, y, x1, y1, x2, y2, r):
     dy = max(y1 + r - y, 0.0, y - (y2 - r))
     return (dx * dx + dy * dy) <= r * r
 
-# Coordinates in normalized [0..1]
-speaker_pts = [(0.69 + c * 0.044, 0.72 + r * 0.044) for r in range(4) for c in range(4)]
+def lerp(a, b, t):
+    t = max(0.0, min(1.0, t))
+    return int(a + (b - a) * t)
+
+def sample_stops(t, stops):
+    t = max(0.0, min(1.0, t))
+    for i in range(len(stops) - 1):
+        t0, c0 = stops[i]
+        t1, c1 = stops[i + 1]
+        if t <= t1:
+            u = (t - t0) / max(1e-6, t1 - t0)
+            return lerp(c0[0], c1[0], u), lerp(c0[1], c1[1], u), lerp(c0[2], c1[2], u)
+    return stops[-1][1]
+
+body_stops = [(0.0, (255, 106, 32)), (0.06, (246, 79, 0)), (0.93, (238, 71, 0)), (1.0, (206, 54, 0))]
+wheel_stops = [
+    (0.0, (158, 34, 0)), (0.14, (240, 72, 0)), (0.27, (255, 182, 140)),
+    (0.38, (255, 130, 68)), (0.58, (244, 73, 0)), (0.85, (216, 52, 0)), (1.0, (136, 28, 0))
+]
+cam_stops = [
+    (0.0, (66, 15, 0)), (0.20, (238, 74, 0)), (0.40, (255, 160, 108)),
+    (0.62, (234, 67, 0)), (0.88, (176, 36, 0)), (1.0, (86, 18, 0))
+]
+silver_stops = [(0.0, (230, 232, 236)), (0.38, (158, 165, 176)), (0.78, (82, 88, 100)), (1.0, (46, 50, 58))]
 
 for py in range(h):
     ny = py / h
@@ -49,58 +72,65 @@ for py in range(h):
         nx = px / w
         r = g = b = a = 0
 
-        # Side PTT button on right edge
-        if in_rrect(nx, ny, 0.90, 0.27, 0.96, 0.48, 0.02):
-            r, g, b, a = 235, 76, 8, 255
-
-        # Main 1:1 square luminous orange chassis
-        if in_rrect(nx, ny, 0.05, 0.05, 0.92, 0.92, 0.14):
-            grad = (nx + ny) * 0.5
-            r = int(255 - grad * 20)
-            g = int(96 - grad * 32)
-            b = int(18 - grad * 18)
+        # Slim metallic silver side PTT button on right edge (aligned with scroll wheel)
+        if in_rrect(nx, ny, 0.935, 0.375, 0.980, 0.452, 0.012):
+            r, g, b = sample_stops((ny - 0.375) / 0.077, silver_stops)
             a = 255
 
-            # Flush left black portrait display bezel
-            if in_rrect(nx, ny, 0.125, 0.125, 0.585, 0.845, 0.052):
-                r, g, b = 10, 12, 16
-                # Active orange-bordered card inside display
-                if in_rrect(nx, ny, 0.175, 0.23, 0.535, 0.39, 0.022):
-                    if not in_rrect(nx, ny, 0.184, 0.239, 0.526, 0.381, 0.016):
-                        r, g, b = 254, 80, 0
+        # Main 1:1 square luminous orange chassis
+        if in_rrect(nx, ny, 0.025, 0.035, 0.955, 0.965, 0.102):
+            r, g, b = sample_stops((ny - 0.035) / 0.930, body_stops)
+            a = 255
+
+            # Huge flush left black portrait screen (~70% width, ~93% height)
+            if in_rrect(nx, ny, 0.056, 0.066, 0.706, 0.934, 0.068):
+                r, g, b = 6, 7, 9
+                # Clean minimal R1 Pilot UI accents on screen
+                if in_rrect(nx, ny, 0.10, 0.20, 0.66, 0.40, 0.030):
+                    if not in_rrect(nx, ny, 0.11, 0.21, 0.65, 0.39, 0.022):
+                        r, g, b = 246, 79, 0
                     else:
-                        r, g, b = 24, 27, 36
-                elif in_rrect(nx, ny, 0.35, 0.75, 0.535, 0.80, 0.024):
-                    r, g, b = 254, 80, 0
+                        r, g, b = 19, 22, 30
+                        if in_rrect(nx, ny, 0.145, 0.245, 0.31, 0.28, 0.012):
+                            r, g, b = 24, 60, 82
+                        elif in_rrect(nx, ny, 0.335, 0.252, 0.61, 0.274, 0.010):
+                            r, g, b = 229, 231, 235
+                        elif in_rrect(nx, ny, 0.145, 0.315, 0.54, 0.335, 0.009):
+                            r, g, b = 100, 116, 139
+                elif in_rrect(nx, ny, 0.10, 0.44, 0.66, 0.60, 0.030):
+                    if not in_rrect(nx, ny, 0.106, 0.446, 0.654, 0.594, 0.024):
+                        r, g, b = 36, 42, 56
+                    else:
+                        r, g, b = 15, 18, 25
+                elif in_rrect(nx, ny, 0.34, 0.83, 0.66, 0.89, 0.028):
+                    r, g, b = 246, 79, 0
 
-            # Top-right recessed rotating camera eye
-            elif in_rrect(nx, ny, 0.65, 0.135, 0.855, 0.34, 0.042):
-                r, g, b = 18, 20, 26
-                cdx, cdy = nx - 0.752, ny - 0.237
-                dist = math.hypot(cdx, cdy)
-                if dist < 0.062:
-                    r, g, b = 9, 11, 16
-                if dist < 0.044:
-                    r, g, b = 24, 36, 56
-                if math.hypot(nx - 0.736, ny - 0.221) < 0.012:
-                    r, g, b = 125, 211, 252
+            # TOP-RIGHT: Embossed orange rotating camera housing ("Rabbit Eye")
+            elif in_rrect(nx, ny, 0.738, 0.066, 0.924, 0.252, 0.052):
+                if not in_rrect(nx, ny, 0.744, 0.072, 0.918, 0.246, 0.046):
+                    r, g, b = 166, 43, 0
+                else:
+                    r, g, b = 243, 76, 0
+                # Inner recessed camera aperture + stowed glossy orange barrel
+                if in_rrect(nx, ny, 0.774, 0.102, 0.888, 0.216, 0.028):
+                    r, g, b = 11, 11, 14
+                    if in_rrect(nx, ny, 0.778, 0.120, 0.884, 0.198, 0.012):
+                        r, g, b = sample_stops((ny - 0.120) / 0.078, cam_stops)
+                    elif in_rrect(nx, ny, 0.788, 0.200, 0.874, 0.210, 0.005):
+                        r, g, b = 232, 236, 242
 
-            # Middle-right recessed well + ICONIC OFF-WHITE ribbed scroll wheel
-            elif in_rrect(nx, ny, 0.67, 0.395, 0.835, 0.645, 0.082):
-                r, g, b = 178, 50, 0
-                if in_rrect(nx, ny, 0.686, 0.411, 0.819, 0.629, 0.066):
-                    curve = 1.0 - abs((ny - 0.52) / 0.11) * 0.14
-                    rib = -14 if int(ny * 46) % 2 == 0 else 0
-                    r = max(0, min(255, int(244 * curve + rib)))
-                    g = max(0, min(255, int(242 * curve + rib)))
-                    b = max(0, min(255, int(236 * curve + rib)))
-
-            # Bottom-right machined speaker dot grille (4x4)
-            else:
-                for sx, sy in speaker_pts:
-                    if math.hypot(nx - sx, ny - sy) < 0.011:
-                        r, g, b = 125, 36, 0
-                        break
+            # MIDDLE-RIGHT: Bright chrome-rimmed cutout + glossy ORANGE cylindrical scroll wheel
+            elif in_rrect(nx, ny, 0.734, 0.312, 0.928, 0.516, 0.038):
+                # Bright silver/chrome bevel rim
+                r, g, b = 242, 245, 250
+                if in_rrect(nx, ny, 0.744, 0.322, 0.918, 0.506, 0.029):
+                    r, g, b = 10, 10, 13
+                    # Axle pins
+                    if 0.402 <= ny <= 0.426 and (nx < 0.755 or nx > 0.907):
+                        r, g, b = 138, 36, 0
+                    # Glossy orange scroll wheel drum
+                    if in_rrect(nx, ny, 0.753, 0.334, 0.909, 0.494, 0.020):
+                        r, g, b = sample_stops((ny - 0.334) / 0.160, wheel_stops)
 
         idx = (py * w + px) * 4
         raw[idx] = r; raw[idx + 1] = g; raw[idx + 2] = b; raw[idx + 3] = a
@@ -146,6 +176,9 @@ if [ "$OS" = "Darwin" ]; then
   cp "$ICONSET/icon_32x32.png"   "$ICONSET/icon_16x16@2x.png"
 
   iconutil -c icns "$ICONSET" -o "$APP_DIR/Contents/Resources/AppIcon.icns" 2>/dev/null || true
+  if [ -d "$REPO_ROOT/bridge/r1_pilot/static" ]; then
+    cp "$ICONSET/icon_512x512.png" "$REPO_ROOT/bridge/r1_pilot/static/r1-icon.png"
+  fi
   rm -rf "$ICONSET"
 
   cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
@@ -173,6 +206,10 @@ exec "$BIN" app
 EOF
   chmod +x "$APP_DIR/Contents/MacOS/R1PilotLauncher"
   touch "$APP_DIR"
+  LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  if [ -x "$LSREG" ]; then
+    "$LSREG" -f "$APP_DIR" >/dev/null 2>&1 || true
+  fi
   echo "Installed macOS app: $APP_DIR"
 else
   DESKTOP_DIR="$HOME/.local/share/applications"

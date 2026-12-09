@@ -1,52 +1,74 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Right-edge tactile PTT button -->
-    <path
-        android:fillColor="#E34300"
-        android:pathData="M96,30 L100,30 A2,2 0 0,1 102,32 L102,52 A2,2 0 0,1 100,54 L96,54 Z" />
+    <!-- Dark backdrop for adaptive launcher masks -->
+    <path android:fillColor="#0B0C0F" android:pathData="M0,0h108v108h-108z"/>
 
-    <!-- Luminous Orange 1:1 square Rabbit R1 chassis -->
-    <path
-        android:fillColor="#FE5000"
-        android:pathData="M24,10 L84,10 A14,14 0 0,1 98,24 L98,84 A14,14 0 0,1 84,98 L24,98 A14,14 0 0,1 10,84 L10,24 A14,14 0 0,1 24,10 Z" />
+    <!-- Slim metallic silver right-edge PTT button -->
+    <path android:fillColor="#9CA3AF" android:pathData="M91.5,41.5 h3.2 a1.2,1.2 0 0 1 1.2,1.2 v6.6 a1.2,1.2 0 0 1 -1.2,1.2 h-3.2 z"/>
 
-    <!-- Flush left black portrait display -->
-    <path
-        android:fillColor="#0A0B0E"
-        android:pathData="M22,18 L56,18 A6,6 0 0,1 62,24 L62,84 A6,6 0 0,1 56,90 L22,90 A6,6 0 0,1 16,84 L16,24 A6,6 0 0,1 22,18 Z" />
+    <!-- 1:1 square luminous orange Rabbit R1 chassis -->
+    <path android:pathData="M21,14 h64 a9,9 0 0 1 9,9 v62 a9,9 0 0 1 -9,9 h-64 a9,9 0 0 1 -9,-9 v-62 a9,9 0 0 1 9,-9 z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="14"
+                android:endX="54"
+                android:endY="94">
+                <item android:offset="0.0" android:color="#FF651C"/>
+                <item android:offset="0.1" android:color="#F64F00"/>
+                <item android:offset="0.92" android:color="#EE4700"/>
+                <item android:offset="1.0" android:color="#D13700"/>
+            </gradient>
+        </aapt:attr>
+    </path>
 
-    <!-- Minimal orange active card accent inside screen -->
-    <path
-        android:fillColor="#181B24"
-        android:strokeColor="#FE5000"
-        android:strokeWidth="1.4"
-        android:pathData="M23,29 L55,29 A3,3 0 0,1 58,32 L58,46 A3,3 0 0,1 55,49 L23,49 A3,3 0 0,1 20,46 L20,32 A3,3 0 0,1 23,29 Z" />
+    <!-- Large flush left black screen (~70% width, ~93% height) -->
+    <path android:fillColor="#050608"
+        android:pathData="M20.5,17 h45.5 a6,6 0 0 1 6,6 v62 a6,6 0 0 1 -6,6 h-45.5 a6,6 0 0 1 -6,-6 v-62 a6,6 0 0 1 6,-6 z"/>
 
-    <!-- Top-right black rotating camera housing + optical lens -->
-    <path
-        android:fillColor="#14161C"
-        android:pathData="M72,18 L86,18 A4,4 0 0,1 90,22 L90,36 A4,4 0 0,1 86,40 L72,40 A4,4 0 0,1 68,36 L68,22 A4,4 0 0,1 72,18 Z" />
-    <path
-        android:fillColor="#080A0F"
-        android:strokeColor="#38BDF8"
-        android:strokeWidth="0.8"
-        android:pathData="M79,23 A6,6 0 1,0 79.01,23 Z" />
+    <!-- Minimal crisp UI accents on screen -->
+    <path android:fillColor="#22C55E" android:pathData="M20,23 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0"/>
+    <path android:fillColor="#F64F00"
+        android:pathData="M20.5,31 h44 a2.5,2.5 0 0 1 2.5,2.5 v13 a2.5,2.5 0 0 1 -2.5,2.5 h-44 a2.5,2.5 0 0 1 -2.5,-2.5 v-13 a2.5,2.5 0 0 1 2.5,-2.5 z"/>
+    <path android:fillColor="#141720"
+        android:pathData="M21.4,31.9 h42.2 a1.8,1.8 0 0 1 1.8,1.8 v11.2 a1.8,1.8 0 0 1 -1.8,1.8 h-42.2 a1.8,1.8 0 0 1 -1.8,-1.8 v-11.2 a1.8,1.8 0 0 1 1.8,-1.8 z"/>
+    <path android:fillColor="#38BDF8" android:pathData="M22,35.5 h14 a1,1 0 0 1 1,1 v1.8 a1,1 0 0 1 -1,1 h-14 a1,1 0 0 1 -1,-1 v-1.8 a1,1 0 0 1 1,-1 z"/>
+    <path android:fillColor="#E5E7EB" android:pathData="M22,41.5 h36 a1,1 0 0 1 1,1 v1.4 a1,1 0 0 1 -1,1 h-36 a1,1 0 0 1 -1,-1 v-1.4 a1,1 0 0 1 1,-1 z"/>
+    <path android:fillColor="#F64F00"
+        android:pathData="M41,80 h23 a3,3 0 0 1 3,3 v0 a3,3 0 0 1 -3,3 h-23 a3,3 0 0 1 -3,-3 v0 a3,3 0 0 1 3,-3 z"/>
 
-    <!-- Middle-right iconic off-white scroll wheel in recessed trough -->
-    <path
-        android:fillColor="#B33200"
-        android:pathData="M79,45 A8,8 0 0,1 87,53 L87,64 A8,8 0 0,1 79,72 A8,8 0 0,1 71,64 L71,53 A8,8 0 0,1 79,45 Z" />
-    <path
-        android:fillColor="#F4F3EE"
-        android:pathData="M79,47 A6,6 0 0,1 85,53 L85,64 A6,6 0 0,1 79,70 A6,6 0 0,1 73,64 L73,53 A6,6 0 0,1 79,47 Z" />
+    <!-- Top-right embossed orange rotating camera housing -->
+    <path android:fillColor="#F34C00" android:strokeColor="#A62B00" android:strokeWidth="0.9"
+        android:pathData="M79,17 h8 a4.5,4.5 0 0 1 4.5,4.5 v8 a4.5,4.5 0 0 1 -4.5,4.5 h-8 a4.5,4.5 0 0 1 -4.5,-4.5 v-8 a4.5,4.5 0 0 1 4.5,-4.5 z"/>
+    <path android:fillColor="#0B0B0E"
+        android:pathData="M80,20.2 h6 a2.2,2.2 0 0 1 2.2,2.2 v6 a2.2,2.2 0 0 1 -2.2,2.2 h-6 a2.2,2.2 0 0 1 -2.2,-2.2 v-6 a2.2,2.2 0 0 1 2.2,-2.2 z"/>
+    <path android:fillColor="#FF7A38"
+        android:pathData="M79,22.2 h8 a1,1 0 0 1 1,1 v4.5 a1,1 0 0 1 -1,1 h-8 a1,1 0 0 1 -1,-1 v-4.5 a1,1 0 0 1 1,-1 z"/>
+    <path android:fillColor="#E5E7EB" android:pathData="M79.8,29.1 h6.4 a0.5,0.5 0 0 1 0.5,0.5 v0.6 a0.5,0.5 0 0 1 -0.5,0.5 h-6.4 a0.5,0.5 0 0 1 -0.5,-0.5 v-0.6 a0.5,0.5 0 0 1 0.5,-0.5 z"/>
 
-    <!-- Bottom-right micro speaker grille dots -->
-    <path
-        android:fillColor="#7D2400"
-        android:pathData="M72,78 a1.6,1.6 0 1,0 0.01,0 M79,78 a1.6,1.6 0 1,0 0.01,0 M86,78 a1.6,1.6 0 1,0 0.01,0 M72,85 a1.6,1.6 0 1,0 0.01,0 M79,85 a1.6,1.6 0 1,0 0.01,0 M86,85 a1.6,1.6 0 1,0 0.01,0" />
+    <!-- Middle-right chrome-rimmed recessed cutout + ORANGE cylindrical scroll wheel -->
+    <path android:fillColor="#0A0A0D" android:strokeColor="#F1F5F9" android:strokeWidth="1.2"
+        android:pathData="M77.5,38 h11 a3,3 0 0 1 3,3 v12 a3,3 0 0 1 -3,3 h-11 a3,3 0 0 1 -3,-3 v-12 a3,3 0 0 1 3,-3 z"/>
+    <path android:pathData="M77.5,39.4 h11 a1.6,1.6 0 0 1 1.6,1.6 v12 a1.6,1.6 0 0 1 -1.6,1.6 h-11 a1.6,1.6 0 0 1 -1.6,-1.6 v-12 a1.6,1.6 0 0 1 1.6,-1.6 z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="83"
+                android:startY="39.4"
+                android:endX="83"
+                android:endY="54.6">
+                <item android:offset="0.0" android:color="#A82400"/>
+                <item android:offset="0.28" android:color="#FFAA7A"/>
+                <item android:offset="0.55" android:color="#F54A00"/>
+                <item android:offset="1.0" android:color="#9C1F00"/>
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

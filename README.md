@@ -10,6 +10,31 @@ Open source (MIT). Runs natively on minimal vanilla Android (zero Google Play Se
 
 ---
 
+## Screenshots
+
+### Desktop Control Center (macOS & Linux)
+
+<p align="center">
+  <img src="docs/screenshots/desktop-app.png" width="840" alt="R1 Pilot Desktop Control Center showing live Antigravity and Claude Code sessions, 4G LTE tunnel status, and remote Linux peer federation" />
+</p>
+
+### Rabbit R1 Hardware Simulator & Native R1 Device UI
+
+<table>
+  <tr>
+    <td align="center" width="66%">
+      <img src="docs/screenshots/r1-simulator.png" alt="Rabbit R1 1:1 Hardware Simulator with live demo sessions" /><br/>
+      <sub><b>1:1 Rabbit R1 Hardware Simulator</b> (built into the Desktop App)</sub>
+    </td>
+    <td align="center" width="34%">
+      <img src="docs/screenshots/r1-device-ui.png" alt="Native 480x640 Rabbit R1 conversation UI with Markdown, collapsible Activity bar, and 4G sync" /><br/>
+      <sub><b>Native 480×640 R1 Device UI</b> (Markdown, collapsible Activity bar &amp; PTT)</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Highlights
 
 - **Full Rabbit R1 Hardware Support**

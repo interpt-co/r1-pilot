@@ -7,10 +7,13 @@ no Electron overhead), embedding the bridge daemon or attaching to an already-ru
 from __future__ import annotations
 
 import asyncio
+import os
 import socket
+import sys
 import threading
 import time
 import webbrowser
+from pathlib import Path
 
 import uvicorn
 
@@ -27,6 +30,38 @@ def _port_open(host: str, port: int) -> bool:
             return True
     except OSError:
         return False
+
+
+def _find_app_icon() -> Path | None:
+    candidates = [
+        Path("/Applications/R1 Pilot.app/Contents/Resources/AppIcon.icns"),
+        Path.home() / "Applications/R1 Pilot.app/Contents/Resources/AppIcon.icns",
+        Path(__file__).resolve().parent / "static" / "r1-icon.png",
+    ]
+    for p in candidates:
+        if p.exists():
+            return p
+    return None
+
+
+def _apply_macos_dock_icon() -> None:
+    if sys.platform != "darwin":
+        return
+    icon_path = _find_app_icon()
+    if icon_path is None:
+        return
+    try:
+        from AppKit import NSApplication, NSImage  # type: ignore
+        from PyObjCTools import AppHelper  # type: ignore
+
+        def _set() -> None:
+            img = NSImage.alloc().initWithContentsOfFile_(str(icon_path))
+            if img is not None:
+                NSApplication.sharedApplication().setApplicationIconImage_(img)
+
+        AppHelper.callAfter(_set)
+    except Exception:
+        pass
 
 
 def launch_desktop_app(
@@ -81,7 +116,7 @@ def launch_desktop_app(
             min_size=(820, 580),
             background_color="#0B0C0F",
         )
-        webview.start()
+        webview.start(func=_apply_macos_dock_icon)
     except ImportError:
         # Clean fallback if pywebview isn't installed on a headless/minimal Linux machine
         print(f"pywebview not installed; opening {url} in default browser...")
