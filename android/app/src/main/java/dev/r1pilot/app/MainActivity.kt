@@ -163,6 +163,7 @@ class MainActivity : AppCompatActivity() {
 
     private var screenMode = ScreenMode.MACHINES
     private var prevNonModalScreen = ScreenMode.MACHINES
+    private var cameraReturnScreen = ScreenMode.MACHINES
     private var cameraPurpose = CameraPurpose.ATTACH_PHOTO
     private var allMachines: List<MachineMenuItem> = emptyList()
     private var allFleetAgents: List<AgentSummary> = emptyList()
@@ -408,8 +409,10 @@ class MainActivity : AppCompatActivity() {
         }
         btnOpenSettings.setOnClickListener {
             hideKeyboard()
-            if (screenMode == ScreenMode.CAMERA) closeCamera()
-            if (screenMode == ScreenMode.SETTINGS) {
+            if (screenMode == ScreenMode.CAMERA) {
+                closeCamera()
+                showScreen(ScreenMode.SETTINGS)
+            } else if (screenMode == ScreenMode.SETTINGS) {
                 showScreen(if (store.isPaired()) prevNonModalScreen else ScreenMode.MACHINES)
             } else {
                 showScreen(ScreenMode.SETTINGS)
@@ -442,10 +445,10 @@ class MainActivity : AppCompatActivity() {
             if (screenMode == ScreenMode.CAMERA) {
                 closeCamera()
             } else {
-                val defaultMode = if (screenMode == ScreenMode.DETAIL) {
-                    CameraPurpose.ATTACH_PHOTO
-                } else {
-                    CameraPurpose.LIVE_WEBCAM
+                val defaultMode = when {
+                    !store.isPaired() -> CameraPurpose.QR_PAIR
+                    screenMode == ScreenMode.DETAIL -> CameraPurpose.ATTACH_PHOTO
+                    else -> CameraPurpose.LIVE_WEBCAM
                 }
                 openCamera(defaultMode)
             }
@@ -563,7 +566,8 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(wsReconnectRunnable)
         mainHandler.removeCallbacks(webcamStreamRunnable)
         closeMediaLightbox()
-        cameraController.stopPreview(stowCamera = true)
+        if (screenMode == ScreenMode.CAMERA) closeCamera()
+        else cameraController.stopPreview(stowCamera = true)
         // Let spoken TTS replies finish cleanly even if the TFT screen turns off to save battery!
         if (store.powerProfile.disconnectOnScreenOff) {
             mainHandler.postDelayed(sleepDisconnectRunnable, 15_000L)
@@ -1536,6 +1540,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         mainHandler.removeCallbacks(webcamStreamRunnable)
+        if (screenMode != ScreenMode.CAMERA) cameraReturnScreen = screenMode
         cameraPurpose = purpose
         updateCameraModeButtons()
 
@@ -1577,61 +1582,65 @@ class MainActivity : AppCompatActivity() {
         }
         showScreen(ScreenMode.CAMERA)
 
-        val qrHandler: ((String) -> Unit)? = if (purpose == CameraPurpose.QR_PAIR) {
+        var hintTicks = 0
+        val qrHandler: ((String) -> Boolean)? = if (purpose == CameraPurpose.QR_PAIR) {
             { decoded ->
                 val payload = ProtocolParser.parsePairing(decoded)
-                if (payload != null) {
-                    mainHandler.post {
-                        if (payload.version == 2) {
-                            txtCameraBanner.text = "VERIFYING ENCRYPTED HANDSHAKE..."
-                            scope.launch {
-                                try {
-                                    val claimed = bridge.claimSecurePairing(payload)
-                                    val profile = store.upsertMachine(
-                                        name = claimed.bridgeName,
-                                        primaryUrl = payload.url,
-                                        fallbackUrl = payload.fallbackUrl.orEmpty(),
-                                        authToken = claimed.token,
-                                        deviceId = claimed.deviceId,
-                                    )
-                                    store.zeroKeyMode = claimed.zeroKeyMode
-                                    store.saveProviderKeys(claimed.apiKeys)
-                                    selectedProfileId = profile.id
-                                    val modeMsg = if (claimed.zeroKeyMode) "Zero-Key Mode" else "${claimed.apiKeys.size} keys vaulted"
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Paired ${claimed.bridgeName} ($modeMsg)",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                    closeCamera()
-                                    showScreen(ScreenMode.MACHINES)
-                                    wakeNetworkAndSync()
-                                } catch (e: Exception) {
-                                    closeCamera()
-                                    dialogShowing = true
-                                    AlertDialog.Builder(this@MainActivity)
-                                        .setTitle("Pairing Failed")
-                                        .setMessage(e.message ?: "Could not reach bridge")
-                                        .setPositiveButton("Retry QR") { _, _ -> openCamera(CameraPurpose.QR_PAIR) }
-                                        .setNegativeButton("Close", null)
-                                        .setOnDismissListener { dialogShowing = false }
-                                        .show()
-                                }
+                if (payload == null) {
+                    hintTicks = 5
+                    txtCameraBanner.text = "USE THE QR FROM R1 PILOT"
+                    false
+                } else {
+                    if (payload.version == 2) {
+                        txtCameraBanner.text = "VERIFYING ENCRYPTED HANDSHAKE..."
+                        scope.launch {
+                            try {
+                                val claimed = bridge.claimSecurePairing(payload)
+                                val profile = store.upsertMachine(
+                                    name = claimed.bridgeName,
+                                    primaryUrl = payload.url,
+                                    fallbackUrl = payload.fallbackUrl.orEmpty(),
+                                    authToken = claimed.token,
+                                    deviceId = claimed.deviceId,
+                                )
+                                store.zeroKeyMode = claimed.zeroKeyMode
+                                store.saveProviderKeys(claimed.apiKeys)
+                                selectedProfileId = profile.id
+                                val modeMsg = if (claimed.zeroKeyMode) "Zero-Key Mode" else "${claimed.apiKeys.size} keys vaulted"
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Paired ${claimed.bridgeName} ($modeMsg)",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                closeCamera()
+                                showScreen(ScreenMode.MACHINES)
+                                wakeNetworkAndSync()
+                            } catch (e: Exception) {
+                                closeCamera()
+                                dialogShowing = true
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("Pairing Failed")
+                                    .setMessage(e.message ?: "Could not reach bridge")
+                                    .setPositiveButton("Retry QR") { _, _ -> openCamera(CameraPurpose.QR_PAIR) }
+                                    .setNegativeButton("Close", null)
+                                    .setOnDismissListener { dialogShowing = false }
+                                    .show()
                             }
-                        } else {
-                            val profile = store.upsertMachine(
-                                name = payload.name,
-                                primaryUrl = payload.url,
-                                fallbackUrl = payload.fallbackUrl.orEmpty(),
-                                authToken = payload.token.orEmpty(),
-                            )
-                            selectedProfileId = profile.id
-                            Toast.makeText(this, "Paired ${payload.name}", Toast.LENGTH_SHORT).show()
-                            closeCamera()
-                            showScreen(ScreenMode.MACHINES)
-                            wakeNetworkAndSync()
                         }
+                    } else {
+                        val profile = store.upsertMachine(
+                            name = payload.name,
+                            primaryUrl = payload.url,
+                            fallbackUrl = payload.fallbackUrl.orEmpty(),
+                            authToken = payload.token.orEmpty(),
+                        )
+                        selectedProfileId = profile.id
+                        Toast.makeText(this, "Paired ${payload.name}", Toast.LENGTH_SHORT).show()
+                        closeCamera()
+                        showScreen(ScreenMode.MACHINES)
+                        wakeNetworkAndSync()
                     }
+                    true
                 }
             }
         } else null
@@ -1641,9 +1650,9 @@ class MainActivity : AppCompatActivity() {
             {
                 scanTick++
                 val dots = ".".repeat((scanTick % 3) + 1)
-                if (screenMode == ScreenMode.CAMERA && cameraPurpose == CameraPurpose.QR_PAIR &&
-                    !txtCameraBanner.text.toString().contains("HANDSHAKE")
-                ) {
+                if (hintTicks > 0) {
+                    hintTicks--
+                } else if (screenMode == ScreenMode.CAMERA && cameraPurpose == CameraPurpose.QR_PAIR) {
                     txtCameraBanner.text = "SCANNING QR$dots"
                 }
             }
@@ -1672,7 +1681,7 @@ class MainActivity : AppCompatActivity() {
                 runCatching { bridge.setWebcamMode(active = false, agentId = activeAgent?.id, profileId = profileId, notifyAgent = false) }
             }
         }
-        showScreen(prevNonModalScreen)
+        showScreen(cameraReturnScreen)
     }
 
     private fun showManualPairDialog() {

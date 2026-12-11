@@ -11,8 +11,8 @@ android {
         applicationId = "dev.r1pilot.app"
         minSdk = 30
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2001
+        versionName = "0.2.1"
     }
 
     buildTypes {

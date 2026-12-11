@@ -50,7 +50,7 @@ class CameraMotorController(private val context: Context) {
     @Volatile
     private var qrRunning = false
     @Volatile
-    private var qrCallbackRef: ((String) -> Unit)? = null
+    private var qrCallbackRef: ((String) -> Boolean)? = null
     @Volatile
     private var qrTickCallbackRef: (() -> Unit)? = null
     @Volatile
@@ -66,6 +66,7 @@ class CameraMotorController(private val context: Context) {
     private val qrLoopRunnable = object : Runnable {
         override fun run() {
             if (!qrRunning) return
+            val callback = qrCallbackRef ?: return
             val tv = activeTextureView ?: return
             if (!qrBusy && tv.isAvailable && tv.width > 0 && tv.height > 0) {
                 // Capture TextureView bitmap safely on the UI thread, then decode on bgHandler
@@ -74,20 +75,21 @@ class CameraMotorController(private val context: Context) {
                     qrBusy = true
                     qrTickCallbackRef?.invoke()
                     val handler = bgHandler
-                    if (handler != null) {
-                        handler.post {
-                            try {
-                                val decoded = decodeQrFromBitmap(rawBmp)
-                                if (decoded != null && qrRunning) {
-                                    qrRunning = false
-                                    qrCallbackRef?.invoke(decoded)
-                                }
-                            } finally {
-                                rawBmp.recycle()
-                                qrBusy = false
+                    val queued = handler?.post {
+                        val decoded = try {
+                            decodeQrFromBitmap(rawBmp)
+                        } finally {
+                            rawBmp.recycle()
+                            qrBusy = false
+                        }
+                        if (decoded != null) mainHandler.post {
+                            if (qrRunning && qrCallbackRef === callback && callback(decoded)) {
+                                qrRunning = false
+                                mainHandler.removeCallbacks(this)
                             }
                         }
-                    } else {
+                    }
+                    if (queued != true) {
                         rawBmp.recycle()
                         qrBusy = false
                     }
@@ -140,7 +142,7 @@ class CameraMotorController(private val context: Context) {
 
     /** Switch QR scanning on/off without tearing down the live Camera2 session (prevents MTK HAL races). */
     fun setQrScanning(
-        qrCallback: ((String) -> Unit)?,
+        qrCallback: ((String) -> Boolean)?,
         onScanTick: (() -> Unit)? = null,
     ) {
         mainHandler.removeCallbacks(qrLoopRunnable)
@@ -158,7 +160,7 @@ class CameraMotorController(private val context: Context) {
     fun startPreview(
         textureView: TextureView,
         angle: Int = ANGLE_REAR,
-        qrCallback: ((String) -> Unit)? = null,
+        qrCallback: ((String) -> Boolean)? = null,
         onScanTick: (() -> Unit)? = null,
     ) {
         activeTextureView = textureView
